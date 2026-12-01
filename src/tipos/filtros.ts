@@ -11,6 +11,12 @@ export const ESTILOS = [
   'midwestDoubleTime',
   'ny90s',
   'epicoOrquestal',
+  'horrorcore',
+  'gFunk',
+  'jazzRap',
+  'countryRap',
+  'flamencoRap',
+  'grime',
 ] as const;
 export type Estilo = (typeof ESTILOS)[number];
 

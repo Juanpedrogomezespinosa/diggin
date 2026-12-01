@@ -30,6 +30,7 @@ import { useFiltros } from '@/hooks/useGenerador';
 import { FAMILIAS_MELODICAS, generarSemilla } from '@/lib/aleatorio';
 import { BPM_MAXIMO, BPM_MINIMO } from '@/lib/construirPrompt';
 import { idBloque } from '@/lib/resumen';
+import { normalizar } from '@/lib/texto';
 import {
   actualizarFiltros,
   alternar,
@@ -61,10 +62,6 @@ const unirEs = (elementos: readonly string[]): string =>
   elementos.length <= 1
     ? (elementos[0] ?? '')
     : `${elementos.slice(0, -1).join(', ')} y ${elementos[elementos.length - 1] ?? ''}`;
-
-/** Texto sin tildes y en minúsculas, para buscar instrumentos. */
-const normalizar = (texto: string): string =>
-  texto.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
 
 /** Contenido de la pestaña "Sonido". */
 export const PanelFiltros = () => {

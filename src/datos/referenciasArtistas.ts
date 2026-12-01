@@ -60,6 +60,58 @@ export const REFERENCIAS_ARTISTAS = {
     nombre: 'Snowgoons',
     descriptores: ['epic battle-ready orchestral sound', 'cinematic and triumphant'],
   },
+  apolloBrown: {
+    nombre: 'Apollo Brown',
+    descriptores: ['chopped Detroit soul', 'warm and gritty'],
+  },
+  statikSelektah: {
+    nombre: 'Statik Selektah',
+    descriptores: ['crisp East Coast soul horns', 'classic and polished'],
+  },
+  griselda: {
+    nombre: 'Griselda',
+    descriptores: ['grimy minimalist soul loop', 'cold, eerie and raw'],
+  },
+  strangeMusic: {
+    nombre: 'Tech N9ne / Strange Music',
+    descriptores: ['dark theatrical intensity', 'sinister carnival tension'],
+  },
+  drDre: {
+    nombre: 'Dr. Dre',
+    descriptores: ['polished West Coast production', 'smooth and menacing'],
+  },
+  rittz: {
+    nombre: 'Rittz',
+    descriptores: ['Southern country soul', 'heartfelt and weathered'],
+  },
+  loyleCarner: {
+    nombre: 'Loyle Carner / Tom Misch',
+    descriptores: ['warm jazzy neo-soul', 'tender and intimate'],
+  },
+  highFocus: {
+    nombre: 'High Focus',
+    descriptores: ['dusty UK underground sound', 'cheeky and grimy'],
+  },
+  jefeDeLaM: {
+    nombre: 'Jefe de la M',
+    descriptores: ['dark epic street orchestration', 'gritty and cinematic'],
+  },
+  falsalarma: {
+    nombre: 'Falsalarma',
+    descriptores: ['soulful melancholic strings', 'poetic and nostalgic'],
+  },
+  juaninacka: {
+    nombre: 'Juaninacka',
+    descriptores: ['Andalusian soul and rock flavour', 'raw and streetwise'],
+  },
+  kaseO: {
+    nombre: 'Kase.O / Violadores del Verso',
+    descriptores: ['refined jazzy soul', 'playful and smooth'],
+  },
+  sfdk: {
+    nombre: 'SFDK / Acción Sánchez',
+    descriptores: ['funky Sevillian soul', 'warm and swaggering'],
+  },
 } as const satisfies Record<string, DatosReferencia>;
 
 export type IdReferencia = keyof typeof REFERENCIAS_ARTISTAS;

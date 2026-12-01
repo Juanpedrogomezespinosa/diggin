@@ -1,5 +1,5 @@
 import { useId, useState, type KeyboardEvent } from 'react';
-import { GaleriaPresets } from '@/componentes/GaleriaPresets';
+import { BibliotecaPresets } from '@/componentes/BibliotecaPresets';
 import { ListaVariantes } from '@/componentes/ListaVariantes';
 import { claseBoton, claseBotonPeligro, claseInput, clasePanel } from '@/componentes/ui/clases';
 import { IDS_PUNTOS_PARTIDA } from '@/datos/puntosPartida';
@@ -151,7 +151,7 @@ export const PanelPresets = () => {
   const idBase = useId();
 
   const etiquetas: Record<PestanaPresets, string> = {
-    galeria: `Galería (${IDS_PUNTOS_PARTIDA.length})`,
+    galeria: `Biblioteca (${IDS_PUNTOS_PARTIDA.length})`,
     mios: `Mis presets (${presets.length})`,
   };
 
@@ -200,7 +200,7 @@ export const PanelPresets = () => {
         id={`${idBase}-panel-${activa}`}
         aria-labelledby={`${idBase}-pestana-${activa}`}
       >
-        {activa === 'galeria' ? <GaleriaPresets /> : <MisPresets />}
+        {activa === 'galeria' ? <BibliotecaPresets /> : <MisPresets />}
       </div>
     </section>
   );

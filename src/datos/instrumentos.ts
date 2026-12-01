@@ -37,6 +37,18 @@ export const INSTRUMENTOS = {
   pad: { familia: 'teclas', etiqueta: 'Pad', termino: 'synth pad' },
   lead: { familia: 'teclas', etiqueta: 'Lead', termino: 'synth lead' },
   clavecin: { familia: 'teclas', etiqueta: 'Clavecín', termino: 'harpsichord' },
+  vibrafono: { familia: 'teclas', etiqueta: 'Vibráfono', termino: 'vibraphone' },
+  campanas: { familia: 'teclas', etiqueta: 'Campanas', termino: 'tubular bells' },
+  sinteMoog: {
+    familia: 'teclas',
+    etiqueta: 'Lead G-funk (Moog)',
+    termino: 'whiny high-pitched Moog synth lead',
+  },
+  sinteCuadrado: {
+    familia: 'teclas',
+    etiqueta: 'Lead cuadrado (grime)',
+    termino: 'cold square-wave synth lead',
+  },
 
   violin: { familia: 'cuerdas', etiqueta: 'Violín', termino: 'violin' },
   cello: { familia: 'cuerdas', etiqueta: 'Cello', termino: 'cello' },
@@ -65,6 +77,17 @@ export const INSTRUMENTOS = {
   },
   arpa: { familia: 'cuerdaPulsada', etiqueta: 'Arpa', termino: 'harp' },
   oud: { familia: 'cuerdaPulsada', etiqueta: 'Oud', termino: 'Middle Eastern oud' },
+  guitarraJazz: {
+    familia: 'cuerdaPulsada',
+    etiqueta: 'Guitarra jazz',
+    termino: 'clean jazz guitar',
+  },
+  guitarraSlide: {
+    familia: 'cuerdaPulsada',
+    etiqueta: 'Guitarra slide',
+    termino: 'bluesy slide guitar',
+  },
+  banjo: { familia: 'cuerdaPulsada', etiqueta: 'Banjo', termino: 'banjo' },
 
   bajoElectrico: { familia: 'bajo', etiqueta: 'Bajo eléctrico', termino: 'electric bass' },
   bajoSintetizador: { familia: 'bajo', etiqueta: 'Bajo de sintetizador', termino: 'synth bass' },
