@@ -1,0 +1,36 @@
+---
+import Base from '@/layouts/Base.astro';
+import { EditorSecciones } from '@/componentes/EditorSecciones';
+import { PanelFiltros } from '@/componentes/PanelFiltros';
+import { PanelHistorial } from '@/componentes/PanelHistorial';
+import { PanelPresets } from '@/componentes/PanelPresets';
+import { ResultadoPrompt } from '@/componentes/ResultadoPrompt';
+---
+
+<Base titulo="Diggin' · Diseña el prompt para crear samples con inteligencia artificial">
+  <main class="mx-auto max-w-7xl space-y-6 px-4 py-8">
+    <header>
+      <h1 class="text-3xl font-bold tracking-tight">
+        Diggin<span class="text-emerald-400">'</span>
+      </h1>
+      <p class="mt-1 text-sm text-zinc-400">
+        Diseña el prompt para crear samples con inteligencia artificial.
+      </p>
+    </header>
+
+    <div class="grid gap-6 lg:grid-cols-2">
+      <div class="space-y-6">
+        <PanelFiltros client:load />
+        <EditorSecciones client:load />
+      </div>
+      <div class="lg:sticky lg:top-6 lg:self-start">
+        <ResultadoPrompt client:load />
+      </div>
+    </div>
+
+    <div class="grid gap-6 lg:grid-cols-2">
+      <PanelPresets client:load />
+      <PanelHistorial client:load />
+    </div>
+  </main>
+</Base>
