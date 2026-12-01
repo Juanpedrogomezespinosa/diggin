@@ -17,22 +17,22 @@ export const CampoCopiable = ({
   multilinea = false,
   alCopiar,
 }: Props) => (
-  <div className="rounded-lg border border-zinc-800 bg-zinc-950/60 p-3">
+  <div className="rounded-lg border border-borde bg-fondo/60 p-3">
     <div className="mb-1.5 flex items-center justify-between gap-2">
-      <span className="text-xs font-semibold tracking-wide text-zinc-400 uppercase">
+      <span className="text-xs font-semibold tracking-wide text-texto-suave uppercase">
         {etiqueta}
       </span>
       <BotonCopiar texto={valor} etiqueta={etiqueta} alCopiar={alCopiar} />
     </div>
     <p
-      className={`font-mono text-sm break-words whitespace-pre-wrap ${valor.length === 0 ? 'text-zinc-500 italic' : 'text-zinc-100'} ${
+      className={`font-mono text-sm break-words whitespace-pre-wrap ${valor.length === 0 ? 'text-texto-suave italic' : 'text-texto'} ${
         multilinea ? 'leading-relaxed' : ''
       }`}
     >
       {valor.length === 0 ? textoVacio : valor}
     </p>
     {multilinea && valor.length > 0 && (
-      <p className="mt-2 text-right text-xs text-zinc-500">{valor.length} caracteres</p>
+      <p className="mt-2 text-right text-xs text-texto-suave">{valor.length} caracteres</p>
     )}
   </div>
 );

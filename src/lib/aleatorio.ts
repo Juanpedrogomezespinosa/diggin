@@ -6,7 +6,15 @@ import {
   type IdInstrumento,
 } from '@/datos/instrumentos';
 import { generarSecciones } from '@/datos/plantillas';
-import { TONICAS, type Filtros, type Modo } from '@/tipos/filtros';
+import {
+  ANIMOS,
+  ESTILOS,
+  TEXTURAS,
+  TONICAS,
+  type BloqueSorpresa,
+  type Filtros,
+  type Modo,
+} from '@/tipos/filtros';
 
 /** Semilla máxima (entero positivo de 32 bits con signo). */
 export const SEMILLA_MAXIMA = 2_147_483_647;
@@ -18,6 +26,9 @@ export const FAMILIAS_MELODICAS: readonly Familia[] = [
   'vientos',
   'cuerdaPulsada',
 ];
+
+/** Por defecto, la sorpresa mantiene el estilo y el carácter. */
+export const BLOQUEOS_POR_DEFECTO: BloqueSorpresa[] = ['estilo', 'caracter'];
 
 const MODOS_SORPRESA: readonly Modo[] = ['mayor', 'menor'];
 
@@ -40,10 +51,10 @@ export const limitarSemilla = (semilla: number): number =>
 /** Genera una semilla nueva no reproducible (usa Math.random). */
 export const generarSemilla = (): number => Math.floor(Math.random() * SEMILLA_MAXIMA) + 1;
 
-const enteroEntre = (azar: () => number, minimo: number, maximo: number): number =>
+export const enteroEntre = (azar: () => number, minimo: number, maximo: number): number =>
   minimo + Math.floor(azar() * (maximo - minimo + 1));
 
-const elegir = <T>(azar: () => number, opciones: readonly T[]): T => {
+export const elegir = <T>(azar: () => number, opciones: readonly T[]): T => {
   const valor = opciones[Math.floor(azar() * opciones.length)];
   if (valor === undefined) throw new Error('No hay opciones para elegir');
   return valor;
@@ -53,34 +64,57 @@ export const instrumentosMelodicos = (): IdInstrumento[] =>
   IDS_INSTRUMENTOS.filter((id) => FAMILIAS_MELODICAS.includes(INSTRUMENTOS[id].familia));
 
 /**
- * Modo sorpresa: aleatoriza tónica, modo, BPM (dentro del rango del estilo),
- * instrumento principal y una capa, y regenera las secciones con la plantilla
- * actual. La misma semilla con los mismos filtros de entrada da siempre el
- * mismo resultado.
+ * Modo sorpresa: aleatoriza los bloques que no están bloqueados (estilo, tempo,
+ * tonalidad, carácter e instrumentos). Las exclusiones nunca cambian.
+ *
+ * Todos los valores se sacan siempre en el mismo orden, así que una semilla da
+ * lo mismo en cada bloque aunque cambien los candados. La misma semilla con los
+ * mismos filtros y candados da siempre el mismo resultado.
  */
-export const generarSorpresa = (filtros: Filtros, semilla: number): Filtros => {
+export const generarSorpresa = (
+  filtros: Filtros,
+  semilla: number,
+  bloqueados: readonly BloqueSorpresa[] = BLOQUEOS_POR_DEFECTO,
+): Filtros => {
   const semillaLimitada = limitarSemilla(semilla);
   const azar = crearAleatorio(semillaLimitada);
-  const estilo = DATOS_ESTILOS[filtros.estilo];
+  const libre = (bloque: BloqueSorpresa): boolean => !bloqueados.includes(bloque);
   const candidatos = instrumentosMelodicos();
 
-  const bpm = enteroEntre(azar, estilo.bpmMinimo, estilo.bpmMaximo);
-  const tonica = elegir(azar, TONICAS);
-  const modo = elegir(azar, MODOS_SORPRESA);
-  const principal = elegir(azar, candidatos);
-  const capa = elegir(
+  const estiloAzar = elegir(azar, ESTILOS);
+  const estilo = libre('estilo') ? estiloAzar : filtros.estilo;
+  const rango = DATOS_ESTILOS[estilo];
+  const bpmAzar = enteroEntre(azar, rango.bpmMinimo, rango.bpmMaximo);
+  const tonicaAzar = elegir(azar, TONICAS);
+  const modoAzar = elegir(azar, MODOS_SORPRESA);
+  const animoAzar = elegir(azar, ANIMOS);
+  const segundoAnimoAzar = elegir(azar, ANIMOS);
+  const dosAnimos = azar() < 0.5;
+  const texturaAzar = elegir(azar, TEXTURAS);
+  const principalAzar = elegir(azar, candidatos);
+  const capaAzar = elegir(
     azar,
-    candidatos.filter((id) => id !== principal),
+    candidatos.filter((id) => id !== principalAzar),
   );
+
+  const principal = libre('instrumentos') ? principalAzar : filtros.principal;
+  const capas = libre('instrumentos') ? [capaAzar] : filtros.capas;
 
   return {
     ...filtros,
-    bpm,
-    tonica,
-    modo,
+    estilo,
+    bpm: libre('tempo') ? bpmAzar : filtros.bpm,
+    tonica: libre('tonalidad') ? tonicaAzar : filtros.tonica,
+    modo: libre('tonalidad') ? modoAzar : filtros.modo,
+    animos: libre('caracter')
+      ? [...new Set(dosAnimos ? [animoAzar, segundoAnimoAzar] : [animoAzar])]
+      : filtros.animos,
+    texturas: libre('caracter') ? [texturaAzar] : filtros.texturas,
     principal,
-    capas: [capa],
-    secciones: generarSecciones(filtros.plantilla, principal, [capa]),
+    capas,
+    secciones: libre('instrumentos')
+      ? generarSecciones(filtros.plantilla, principal, capas)
+      : filtros.secciones,
     semilla: semillaLimitada,
   };
 };

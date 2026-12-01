@@ -36,6 +36,7 @@ export const INSTRUMENTOS = {
   organo: { familia: 'teclas', etiqueta: 'Órgano', termino: 'organ' },
   pad: { familia: 'teclas', etiqueta: 'Pad', termino: 'synth pad' },
   lead: { familia: 'teclas', etiqueta: 'Lead', termino: 'synth lead' },
+  clavecin: { familia: 'teclas', etiqueta: 'Clavecín', termino: 'harpsichord' },
 
   violin: { familia: 'cuerdas', etiqueta: 'Violín', termino: 'violin' },
   cello: { familia: 'cuerdas', etiqueta: 'Cello', termino: 'cello' },
@@ -57,6 +58,13 @@ export const INSTRUMENTOS = {
     etiqueta: 'Guitarra eléctrica',
     termino: 'electric guitar',
   },
+  guitarraFlamenca: {
+    familia: 'cuerdaPulsada',
+    etiqueta: 'Guitarra flamenca',
+    termino: 'Spanish flamenco guitar',
+  },
+  arpa: { familia: 'cuerdaPulsada', etiqueta: 'Arpa', termino: 'harp' },
+  oud: { familia: 'cuerdaPulsada', etiqueta: 'Oud', termino: 'Middle Eastern oud' },
 
   bajoElectrico: { familia: 'bajo', etiqueta: 'Bajo eléctrico', termino: 'electric bass' },
   bajoSintetizador: { familia: 'bajo', etiqueta: 'Bajo de sintetizador', termino: 'synth bass' },

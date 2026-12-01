@@ -3,6 +3,34 @@
 /* Modo oscuro por defecto: se activa con la clase .dark en <html> */
 @custom-variant dark (&:where(.dark, .dark *));
 
+/*
+ * Paleta "Crate Digging / Sello de vinilo 70s".
+ * Cada color genera sus utilidades de Tailwind: bg-fondo, text-acento, border-borde…
+ * Para cambiar la paleta, basta con tocar estos valores.
+ */
+@theme {
+  /* Fondos */
+  --color-fondo: #12100e; /* negro cálido, fondo de la página */
+  --color-panel: #1c1916; /* tarjetas y paneles */
+  --color-superficie: #26221e; /* botones, chips y campos sobre un panel */
+  --color-superficie-alta: #332d27; /* hover de superficie */
+
+  /* Bordes */
+  --color-borde: #2e2924; /* borde de paneles y tarjetas */
+  --color-borde-fuerte: #453d35; /* borde de botones y campos */
+
+  /* Acentos */
+  --color-acento: #d97736; /* terracota: acción principal, selección, foco */
+  --color-acento-claro: #eba26f; /* terracota para texto sobre fondo oscuro */
+  --color-salvia: #6b8e6b; /* verde salvia: éxito y tramos limpios */
+  --color-salvia-claro: #a3bfa3; /* salvia para texto sobre fondo oscuro */
+  --color-aviso: #e3b866; /* mostaza: avisos y candados */
+
+  /* Texto */
+  --color-texto: #efece6;
+  --color-texto-suave: #968e84;
+}
+
 :root {
   color-scheme: dark;
 }

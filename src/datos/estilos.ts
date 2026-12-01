@@ -64,4 +64,12 @@ export const DATOS_ESTILOS: Record<Estilo, DatosEstilo> = {
     descriptores: ['smoky 90s New York jazz record sound'],
     percusivo: false,
   },
+  epicoOrquestal: {
+    etiqueta: 'Épico orquestal',
+    bpmMinimo: 82,
+    bpmMaximo: 96,
+    bpmPorDefecto: 90,
+    descriptores: ['epic orchestral film-score sound', 'grand, dramatic and militant'],
+    percusivo: false,
+  },
 };

@@ -10,7 +10,7 @@ import { INSTRUMENTOS, type IdInstrumento } from '@/datos/instrumentos';
 import { REFERENCIAS_ARTISTAS } from '@/datos/referenciasArtistas';
 import { DATOS_TONICAS } from '@/datos/tonicas';
 import { DURACION_CORTA, MARGEN_CORTA, duracionCompases, formatearTiempo } from '@/lib/duracion';
-import type { Exclusion, Filtros, ResultadoPrompt, Seccion } from '@/tipos/filtros';
+import type { Exclusion, Filtros, ResultadoPrompt, Seccion, Tramo } from '@/tipos/filtros';
 
 /**
  * Vocabulario que empuja hacia una canción completa. Se permite "instrumental"
@@ -159,6 +159,7 @@ export const construirPrompt = (filtros: Filtros): ResultadoPrompt => {
   };
 
   const lineas: string[] = [];
+  const tramos: Tramo[] = [];
   let anteriores: IdInstrumento[] = [];
   let compasesAcumulados = 0;
   let inicio = 0;
@@ -185,6 +186,12 @@ export const construirPrompt = (filtros: Filtros): ResultadoPrompt => {
       excluyePercusion,
     );
     lineas.push(`[${formatearTiempo(inicio)}–${formatearTiempo(fin)}] ${texto}`);
+    tramos.push({
+      inicio,
+      fin,
+      tipo: seccion.tipo,
+      instrumentos: instrumentos.map((id) => INSTRUMENTOS[id].etiqueta),
+    });
     anteriores = instrumentos;
     inicio = fin;
   });
@@ -211,12 +218,12 @@ export const construirPrompt = (filtros: Filtros): ResultadoPrompt => {
   const duracion = duracionSegundos <= DURACION_CORTA + MARGEN_CORTA ? 'Corta' : 'Estándar';
   if (duracion === 'Corta' && duracionSegundos > DURACION_CORTA) {
     avisos.push(
-      `La estructura dura ${formatearTiempo(duracionSegundos)}; una pista "Corta" dura unos ${DURACION_CORTA} s (por verificar) y puede cortar el final de la última sección.`,
+      `La estructura dura ${formatearTiempo(duracionSegundos)}; una pista "Corta" dura unos ${DURACION_CORTA} s y puede cortar el final de la última sección.`,
     );
   }
   if (duracion === 'Estándar') {
     avisos.push(
-      `La estructura dura ${formatearTiempo(duracionSegundos)}, bastante más que una pista "Corta" (unos ${DURACION_CORTA} s, por verificar). Usa "Estándar" o reduce compases.`,
+      `La estructura dura ${formatearTiempo(duracionSegundos)}, bastante más que una pista "Corta" (unos ${DURACION_CORTA} s). Usa "Estándar" o reduce compases.`,
     );
   }
 
@@ -232,6 +239,7 @@ export const construirPrompt = (filtros: Filtros): ResultadoPrompt => {
     prompt,
     ajustes: { duracion, voces: 'Instrumental', genero: 'Personalizado' },
     duracionSegundos,
+    tramos,
     avisos,
   };
 };

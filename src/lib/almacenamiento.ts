@@ -4,6 +4,7 @@ import { generarSecciones } from '@/datos/plantillas';
 import { IDS_REFERENCIAS } from '@/datos/referenciasArtistas';
 import {
   ANIMOS,
+  BLOQUES_SORPRESA,
   ESTILOS,
   EXCLUSIONES,
   FEELS,
@@ -12,6 +13,7 @@ import {
   TEXTURAS,
   TIPOS_SECCION,
   TONICAS,
+  type BloqueSorpresa,
   type EntradaHistorial,
   type Filtros,
   type Preset,
@@ -21,7 +23,9 @@ import {
 // v2: formato para Gemini. Los datos de la versión para Flow no son compatibles.
 export const CLAVE_PRESETS = 'diggin:v2:presets';
 export const CLAVE_HISTORIAL = 'diggin:v2:historial';
+export const CLAVE_SESION = 'diggin:v2:sesion';
 export const LIMITE_HISTORIAL = 20;
+export const LIMITE_NOTA = 200;
 
 // --- Acceso a localStorage (tolerante a errores: modo privado, cuota llena, JSON roto) ---
 
@@ -149,5 +153,20 @@ export const leerHistorial = (): EntradaHistorial[] =>
       prompt,
       duracionSegundos: numero(duracionSegundos, 0),
       funciono: booleano(valor['funciono'], false),
+      nota: typeof valor['nota'] === 'string' ? valor['nota'].slice(0, LIMITE_NOTA) : '',
     };
   }).slice(0, LIMITE_HISTORIAL);
+
+/** Lee los filtros de la última sesión. null si no hay ninguna guardada. */
+export const leerSesion = (): Filtros | null => {
+  const datos = leerJson(CLAVE_SESION);
+  return datos === null ? null : normalizarFiltros(datos);
+};
+
+export const CLAVE_BLOQUEOS = 'diggin:v2:bloqueos';
+
+/** Lee los candados de la sorpresa. null si no hay ninguno guardado. */
+export const leerBloqueos = (): BloqueSorpresa[] | null => {
+  const datos = leerJson(CLAVE_BLOQUEOS);
+  return Array.isArray(datos) ? listaDeOpciones(BLOQUES_SORPRESA, datos, []) : null;
+};

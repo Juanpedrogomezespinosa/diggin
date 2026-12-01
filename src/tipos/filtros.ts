@@ -10,6 +10,7 @@ export const ESTILOS = [
   'hardcore',
   'midwestDoubleTime',
   'ny90s',
+  'epicoOrquestal',
 ] as const;
 export type Estilo = (typeof ESTILOS)[number];
 
@@ -45,6 +46,16 @@ export const PLANTILLAS = [
   'idaYVuelta',
 ] as const;
 export type Plantilla = (typeof PLANTILLAS)[number];
+
+/** Bloques que el modo sorpresa puede cambiar. Los bloqueados (candado) se respetan. */
+export const BLOQUES_SORPRESA = [
+  'estilo',
+  'tempo',
+  'tonalidad',
+  'caracter',
+  'instrumentos',
+] as const;
+export type BloqueSorpresa = (typeof BLOQUES_SORPRESA)[number];
 
 /**
  * Tipos de sección:
@@ -93,12 +104,22 @@ export type AjustesGemini = {
   genero: 'Personalizado';
 };
 
+/** Sección ya calculada, con sus tiempos reales, para pintar la línea de tiempo. */
+export type Tramo = {
+  inicio: number;
+  fin: number;
+  tipo: TipoSeccion;
+  /** Etiquetas en español de los instrumentos que suenan. */
+  instrumentos: string[];
+};
+
 export type ResultadoPrompt = {
   /** Texto para pegar en Gemini, en inglés. */
   prompt: string;
   ajustes: AjustesGemini;
   /** Duración total de la estructura, en segundos. */
   duracionSegundos: number;
+  tramos: Tramo[];
   /** Avisos para la UI, en español. No bloquean la generación. */
   avisos: string[];
 };
@@ -117,4 +138,6 @@ export type EntradaHistorial = {
   prompt: string;
   duracionSegundos: number;
   funciono: boolean;
+  /** Nota libre del usuario sobre el resultado. */
+  nota: string;
 };

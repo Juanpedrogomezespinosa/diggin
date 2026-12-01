@@ -1,16 +1,16 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <!-- Diggin': un vinilo visto desde arriba, con la galleta en el verde de la app -->
-  <rect width="64" height="64" rx="14" fill="#09090b" />
-  <circle cx="32" cy="32" r="25" fill="#18181b" stroke="#3f3f46" stroke-width="1.5" />
-  <circle cx="32" cy="32" r="20" fill="none" stroke="#27272a" stroke-width="1.5" />
-  <circle cx="32" cy="32" r="15.5" fill="none" stroke="#27272a" stroke-width="1.5" />
+  <!-- Diggin': un vinilo visto desde arriba, con la galleta en el terracota de la paleta -->
+  <rect width="64" height="64" rx="14" fill="#12100e" />
+  <circle cx="32" cy="32" r="25" fill="#1c1916" stroke="#453d35" stroke-width="1.5" />
+  <circle cx="32" cy="32" r="20" fill="none" stroke="#2e2924" stroke-width="1.5" />
+  <circle cx="32" cy="32" r="15.5" fill="none" stroke="#2e2924" stroke-width="1.5" />
   <path
     d="M15.5 24.5A18 18 0 0 1 25 15"
     fill="none"
-    stroke="#71717a"
+    stroke="#968e84"
     stroke-width="2.5"
     stroke-linecap="round"
   />
-  <circle cx="32" cy="32" r="10" fill="#34d399" />
-  <circle cx="32" cy="32" r="2.5" fill="#09090b" />
+  <circle cx="32" cy="32" r="10" fill="#d97736" />
+  <circle cx="32" cy="32" r="2.5" fill="#12100e" />
 </svg>

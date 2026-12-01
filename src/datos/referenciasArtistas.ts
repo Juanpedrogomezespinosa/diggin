@@ -44,6 +44,22 @@ export const REFERENCIAS_ARTISTAS = {
     nombre: 'Nujabes',
     descriptores: ['airy jazzy melancholy', 'gentle flowing piano'],
   },
+  jediMindTricks: {
+    nombre: 'Jedi Mind Tricks',
+    descriptores: ['dramatic orchestral grandeur', 'war-film tension'],
+  },
+  laCokaNostra: {
+    nombre: 'La Coka Nostra',
+    descriptores: ['menacing horror-film atmosphere', 'grim and heavy'],
+  },
+  armyOfThePharaohs: {
+    nombre: 'Army of the Pharaohs',
+    descriptores: ['dark epic underground sound', 'ominous and militant'],
+  },
+  snowgoons: {
+    nombre: 'Snowgoons',
+    descriptores: ['epic battle-ready orchestral sound', 'cinematic and triumphant'],
+  },
 } as const satisfies Record<string, DatosReferencia>;
 
 export type IdReferencia = keyof typeof REFERENCIAS_ARTISTAS;

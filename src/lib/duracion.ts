@@ -1,4 +1,4 @@
-/** Duración aproximada de una pista "Corta" en Gemini, en segundos. Pendiente de verificar. */
+/** Duración aproximada de una pista "Corta" en Gemini, en segundos. */
 export const DURACION_CORTA = 30;
 
 /** Margen sobre DURACION_CORTA: hasta aquí se recomienda "Corta" con aviso de que puede cortar el final. */
