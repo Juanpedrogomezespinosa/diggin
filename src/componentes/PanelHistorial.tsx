@@ -67,6 +67,9 @@ const Entrada = ({ entrada }: PropsEntrada) => {
           >
             Restaurar filtros
           </button>
+          <a href={`/sampler?historial=${encodeURIComponent(entrada.id)}`} className={claseBoton}>
+            Abrir en el sampler
+          </a>
           <BotonCopiar texto={entrada.prompt} etiqueta="prompt del historial" />
         </div>
       </div>

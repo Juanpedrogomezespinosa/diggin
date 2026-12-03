@@ -2,7 +2,7 @@
 
 **Diseña el prompt para crear samples con inteligencia artificial.**
 
-Antes, el sample perfecto se buscaba en cajas de vinilos: _diggin' in the crates_. Diggin' hace lo mismo con IA. Configuras el sonido que buscas y la herramienta escribe un prompt para la música de **Gemini** que genera **tramos melódicos limpios**, sin batería ni voces, listos para cortar y repetir en bucle en tu DAW o en tu sampler.
+Antes, el sample perfecto se buscaba en cajas de vinilos: _diggin' in the crates_. Diggin' hace lo mismo con IA. Configuras el sonido que buscas y la herramienta escribe un prompt para la música de **Gemini** que genera **tramos melódicos limpios**, sin batería ni voces, listos para cortar y repetir en bucle en tu DAW o en tu sampler. Y con el **sampler** integrado, los cortas en el propio navegador.
 
 🔗 **Pruébalo:** [diggin-samples.vercel.app](https://diggin-samples.vercel.app/)
 
@@ -12,6 +12,7 @@ Antes, el sample perfecto se buscaba en cajas de vinilos: _diggin' in the crates
 
 - [Qué hace](#qué-hace)
 - [Cómo usarlo](#cómo-usarlo)
+- [El sampler](#el-sampler)
 - [Cómo configurar Gemini](#cómo-configurar-gemini)
 - [Instalación en local](#instalación-en-local)
 - [Estructura del proyecto](#estructura-del-proyecto)
@@ -37,6 +38,7 @@ Antes, el sample perfecto se buscaba en cajas de vinilos: _diggin' in the crates
 - **Te dice cómo configurar Gemini** para cada prompt: Duración, Voces y Género.
 - **Modo sorpresa** con semilla: aleatoriza tonalidad, BPM e instrumentos, y la misma semilla repite el mismo resultado.
 - **Presets** con nombre e **historial** de los últimos 20 prompts, con la opción de marcar los que funcionaron.
+- **Sampler integrado:** carga el audio de Gemini, córtalo al compás, al pulso o a semicorchea, escúchalo en bucle y exporta los cortes a WAV. Ver [El sampler](#el-sampler).
 - **Sin cuentas ni servidor.** Todo se guarda en tu navegador.
 
 ## Cómo usarlo
@@ -45,13 +47,13 @@ Antes, el sample perfecto se buscaba en cajas de vinilos: _diggin' in the crates
 
 En el panel **Filtros**:
 
-| Bloque | Qué eliges |
-|---|---|
-| Estilo y tempo | Estilo base (boombap, NY 90s, oscuro…), BPM, feel (normal, half-time, double-time) y swing |
-| Tonalidad | Modo (mayor, menor o libre) y tónica (de Do a Si) |
-| Carácter | Estado de ánimo, textura (vinilo, cinta, SP-1200…) y referencias de artistas. Los nombres de artista nunca llegan al prompt: se traducen a descriptores sonoros |
-| Instrumentos | **Instrumento principal**, el que suena solo en los tramos limpios, y **capas**, los que entran después |
-| Exclusiones | Lo que no debe sonar: percusión, batería, voces, bajo o reverb excesiva |
+| Bloque         | Qué eliges                                                                                                                                                      |
+| -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Estilo y tempo | Estilo base (boombap, NY 90s, oscuro…), BPM, feel (normal, half-time, double-time) y swing                                                                      |
+| Tonalidad      | Modo (mayor, menor o libre) y tónica (de Do a Si)                                                                                                               |
+| Carácter       | Estado de ánimo, textura (vinilo, cinta, SP-1200…) y referencias de artistas. Los nombres de artista nunca llegan al prompt: se traducen a descriptores sonoros |
+| Instrumentos   | **Instrumento principal**, el que suena solo en los tramos limpios, y **capas**, los que entran después                                                         |
+| Exclusiones    | Lo que no debe sonar: percusión, batería, voces, bajo o reverb excesiva                                                                                         |
 
 ¿No sabes por dónde empezar? Pulsa **Sorpresa**.
 
@@ -59,12 +61,12 @@ En el panel **Filtros**:
 
 En el panel **Estructura**, elige una plantilla:
 
-| Plantilla | Para qué sirve |
-|---|---|
-| **Solo → repetición → capa** | El principal solo dos veces y al final entran las capas. Es la más probada. |
-| **Solo puro** | Solo el instrumento principal durante toda la pista. |
-| **Capas progresivas** | Entra una capa nueva en cada sección: cada tramo es un sample distinto. |
-| **Ida y vuelta** | Solo, entran las capas y vuelve a quedarse solo. Los dos extremos quedan limpios. |
+| Plantilla                    | Para qué sirve                                                                    |
+| ---------------------------- | --------------------------------------------------------------------------------- |
+| **Solo → repetición → capa** | El principal solo dos veces y al final entran las capas. Es la más probada.       |
+| **Solo puro**                | Solo el instrumento principal durante toda la pista.                              |
+| **Capas progresivas**        | Entra una capa nueva en cada sección: cada tramo es un sample distinto.           |
+| **Ida y vuelta**             | Solo, entran las capas y vuelve a quedarse solo. Los dos extremos quedan limpios. |
 
 Después puedes retocar cada sección. Ten en cuenta que, si cambias la plantilla, el instrumento principal o las capas, las secciones se regeneran y se pierden los retoques.
 
@@ -76,21 +78,92 @@ Pulsa **Copiar** en el panel **Prompt para Gemini** y pégalo en Gemini con los 
 
 Las marcas de tiempo del prompt te dicen dónde está cada tramo. Las secciones de tipo **solo** son las más limpias para samplear. Como las marcas caen en el compás exacto, puedes cortar el audio en esos puntos y el loop encajará.
 
+Lo más cómodo es pulsar **Abrir en el sampler** en el historial y soltar ahí el audio que te dio Gemini: se corta solo por las secciones del prompt. Ver [El sampler](#el-sampler).
+
 ### 5. Guarda lo que funciona
 
 - Al copiar un prompt, se guarda solo en el **historial**. Si el resultado te sirvió, marca **Funcionó en Gemini**.
 - Si quieres reutilizar una configuración, guárdala como **preset** con un nombre.
+
+## El sampler
+
+En [`/sampler`](https://diggin-samples.vercel.app/sampler) (o con **Sampler →** desde el generador).
+
+**Cargar y ajustar la rejilla**
+
+- Arrastra un audio (MP3, WAV, M4A, OGG o FLAC) o un proyecto `.diggin`. Si lo abres desde el historial con **Abrir en el sampler**, ya sabe el BPM y la estructura del prompt.
+- Al cargar el audio, el sampler busca el pulso de la música. La rejilla **sigue la música**: cada línea cae en un pulso real, aunque el tempo se acelere o se frene (Gemini rara vez toca a un tempo exacto). El BPM que se muestra es la media.
+- Si un pulso no cae en su golpe, **Alt + arrastrar** su línea lo corrige. **Volver a detectar** repite el análisis.
+- La rejilla **Fija** usa un tempo constante con decimales, para audios hechos con metrónomo.
+- Si la rejilla va a medio o doble tempo, usa **÷2** y **×2**.
+- La **marca naranja 1** (o **Inicio del compás 1**) dice dónde empieza el compás 1. Con la rejilla que sigue la música salta de pulso en pulso.
+
+**Recortar el audio**
+
+- Arrastra los tiradores **[ ]** de abajo de la onda, o elige un corte y pulsa **Recortar al corte elegido**, para quedarte solo con una parte. Lo de fuera se oscurece.
+- El recorte no destruye nada: el audio original sigue guardado. **Quitar recorte** vuelve al audio entero y ⌘Z deshace cada paso.
+- Reproducir, cortar y Sorpresa trabajan solo dentro del recorte. Al recortar, los cortes de fuera se quitan.
+- **Exportar recorte (WAV)** descarga solo esa parte.
+
+**Cortar**
+
+- **Cortar todo** en 4 compases, 2 compases, compases, pulsos, corcheas o semicorcheas (hasta 1000 cortes). Los cortes se llaman por su posición: `3.2.1` es compás 3, pulso 2, primera semicorchea.
+- **Por secciones del prompt**, si el audio viene del historial. Los tramos de un solo instrumento salen en verde: son los más limpios.
+- **Sorpresa:** 16, 32 o 64 cortes al azar (uno, dos o cuatro bancos de 16 pads). La misma semilla repite la tirada.
+- **Trocear** un corte en pulsos, corcheas o semicorcheas, desde la lista.
+- **A mano:** arrastra sobre la onda para dibujar un corte. El corte elegido se mueve y se estira por los bordes. El **imán** lo ajusta a la rejilla.
+- **Marcar varios:** con la casilla de cada fila (Mayús + clic marca un rango), con ⌘ + clic en la onda o con X. Los marcados se pueden exportar o borrar juntos. **Eliminar todos** vacía la lista.
+- Todo se puede **deshacer** (hasta 30 pasos).
+
+**Tempo y tono**
+
+- **Tempo de destino** lleva el audio al BPM que quieras. Con la rejilla que sigue la música, además lo cuadra pulso a pulso: un audio de Gemini que iba de 91 a 94 sale a 94,00 clavado, como el warp de Ableton.
+- **Tono** lo sube o baja en semitonos (admite decimales para afinar).
+- **Conservar tono** cambia el tempo sin tocar el tono. **Como un vinilo** hace que el tono suba o baje con la velocidad, como en un plato o una SP-404.
+- Afecta a todo lo que suena y a todo lo que exportas. La onda, la rejilla y los cortes siguen en el tiempo del original. **Restablecer** vuelve al audio sin procesar.
+
+**Escuchar y exportar**
+
+- Con el **bucle** activado, cada corte que eliges suena en bucle. Con ← → recorres los cortes uno a uno.
+- La onda viaja hasta el corte que suena y el cursor lo sigue.
+- **WAV** exporta un corte; **Exportar todos (ZIP)** o **Exportar marcados (ZIP)** los exportan numerados. Salen con el tempo y el tono elegidos, y llevan un fundido de 3 ms para que no hagan clic.
+
+**Guardar**
+
+- Cada proyecto **se guarda solo** en tu navegador mientras trabajas y aparece en **Mis proyectos**. Solo desaparece si lo eliminas tú.
+- Para **renombrar** un proyecto, haz doble clic en su nombre o pulsa ✎, arriba o en Mis proyectos.
+- **Guardar .diggin** (⌘S) crea un archivo con el proyecto y su audio para llevártelo a otro navegador u ordenador. En Chrome y Edge, ⌘S vuelve a guardar en el mismo archivo; en Safari y Firefox, descarga una copia cada vez.
+
+**Atajos de teclado**
+
+| Tecla                 | Acción                                 |
+| --------------------- | -------------------------------------- |
+| Espacio               | Reproducir o parar el audio completo   |
+| Inicio                | Reproducir desde el principio          |
+| Clic / ← →            | Elegir corte / anterior o siguiente    |
+| Enter o doble clic    | Escuchar el corte elegido              |
+| L                     | Activar o desactivar el bucle          |
+| Esc                   | Parar y quitar las marcas              |
+| Supr                  | Borrar el corte elegido                |
+| M                     | Activar o desactivar el imán           |
+| X / ⌘ + clic          | Marcar o desmarcar un corte            |
+| ⌘A                    | Marcar todos los cortes                |
+| Mayús + Supr          | Borrar los cortes marcados             |
+| Rueda o RePág / AvPág | Zoom                                   |
+| Alt + arrastrar línea | Corregir un pulso de la rejilla        |
+| ⌘Z / Ctrl+Z           | Deshacer                               |
+| ⌘S / Ctrl+S (⌘⇧S)     | Guardar el `.diggin` (en otro archivo) |
 
 ## Cómo configurar Gemini
 
 1. Abre [Gemini](https://gemini.google.com/) y, en el cuadro de texto, elige la herramienta **Música**.
 2. Debajo del cuadro de texto hay tres desplegables. Configúralos así:
 
-   | Desplegable | Valor | Por qué |
-   |---|---|---|
+   | Desplegable  | Valor                    | Por qué                                                                                                                                                                        |
+   | ------------ | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
    | **Duración** | **Corta** o **Estándar** | Elige el que indique Diggin' en "Ajustes en Gemini". Depende de lo que dure la estructura: las estructuras de unos 30 s caben en "Corta"; las más largas necesitan "Estándar". |
-   | **Voces** | **Instrumental** | Evita que añada voces o letra. |
-   | **Género** | **Personalizado** | Así Gemini sigue tu descripción. Géneros como "Hip-hop y rap" añaden batería aunque el prompt diga que no. |
+   | **Voces**    | **Instrumental**         | Evita que añada voces o letra.                                                                                                                                                 |
+   | **Género**   | **Personalizado**        | Así Gemini sigue tu descripción. Géneros como "Hip-hop y rap" añaden batería aunque el prompt diga que no.                                                                     |
 
 3. Pega el prompt en **Describe la pista musical** y genera.
 4. Si el resultado no encaja, genera otra vez con el mismo prompt o prueba con la plantilla **Solo puro**, que es la más fácil de seguir para el modelo.
@@ -115,13 +188,13 @@ Abre http://localhost:4321.
 
 ### Comandos
 
-| Comando | Qué hace |
-|---|---|
-| `pnpm dev` | Servidor de desarrollo con recarga en caliente |
-| `pnpm check` | Comprobación de tipos (`astro check`) |
-| `pnpm build` | Comprobación de tipos y build estático en `dist/` |
-| `pnpm preview` | Sirve `dist/` en local para revisar el build |
-| `pnpm format` | Formatea el código con Prettier |
+| Comando        | Qué hace                                          |
+| -------------- | ------------------------------------------------- |
+| `pnpm dev`     | Servidor de desarrollo con recarga en caliente    |
+| `pnpm check`   | Comprobación de tipos (`astro check`)             |
+| `pnpm build`   | Comprobación de tipos y build estático en `dist/` |
+| `pnpm preview` | Sirve `dist/` en local para revisar el build      |
+| `pnpm format`  | Formatea el código con Prettier                   |
 
 ## Estructura del proyecto
 
@@ -133,12 +206,15 @@ src/
 │   ├── construirPrompt.ts  # función pura: filtros → { prompt, ajustes, duracionSegundos, avisos }
 │   ├── aleatorio.ts        # PRNG con semilla y modo sorpresa
 │   ├── duracion.ts         # compases → segundos y formato m:ss
-│   └── almacenamiento.ts   # lectura y validación de localStorage
+│   ├── almacenamiento.ts   # lectura y validación de localStorage
+│   ├── audio/              # sampler: motor (Web Audio), rejilla, cortes automáticos, WAV
+│   └── proyecto/           # sampler: formato .diggin, validación, ZIP, IndexedDB
 ├── stores/                 # estado compartido entre islas (nanostores)
 ├── hooks/                  # useStorePersistido (evita errores de hidratación)
 ├── componentes/            # islas: PanelFiltros, EditorSecciones, ResultadoPrompt, PanelPresets, PanelHistorial
+│   └── sampler/            # islas del sampler: ZonaCarga, ListaProyectos, ControlesRejilla, FormaOnda, ListaCortes
 ├── layouts/Base.astro
-├── pages/index.astro
+├── pages/                  # index.astro (generador) y sampler.astro
 └── estilos/global.css
 public/                     # favicon.svg, favicon.ico, apple-touch-icon.png
 ```
@@ -151,6 +227,7 @@ public/                     # favicon.svg, favicon.ico, apple-touch-icon.png
 - Islas [React](https://react.dev/) 19
 - [Tailwind CSS](https://tailwindcss.com/) v4 con `@tailwindcss/vite`
 - [nanostores](https://github.com/nanostores/nanostores) para el estado compartido entre islas
+- [wavesurfer.js](https://wavesurfer.xyz/) para la forma de onda del sampler y [fflate](https://github.com/101arrowz/fflate) para los ZIP (`.diggin` y exportación), y [Signalsmith Stretch](https://signalsmith-audio.co.uk/code/stretch/) (MIT) para cambiar el tempo y el tono
 - TypeScript en modo `strictest`, sin `any`. Se usa TypeScript 6 porque `@astrojs/check` todavía no es compatible con la versión 7.
 
 **Convenciones:**
@@ -159,4 +236,4 @@ public/                     # favicon.svg, favicon.ico, apple-touch-icon.png
 - Componentes con arrow functions y exportación nombrada.
 - Tipos con `type` y uniones derivadas de arrays `as const`.
 - Prettier: comillas simples, punto y coma, 2 espacios.
-- Los presets y el historial se guardan en `localStorage`, con claves que empiezan por `diggin:v2:`.
+- Los presets y el historial se guardan en `localStorage`, con claves que empiezan por `diggin:v2:`. Los proyectos del sampler, con sus audios, van en IndexedDB (base `diggin-sampler`), porque un audio no cabe en `localStorage`.
