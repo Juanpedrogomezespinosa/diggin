@@ -88,6 +88,27 @@ export const guardarProyecto = async (id: string, proyecto: Proyecto): Promise<v
   await completar(transaccion);
 };
 
+/**
+ * Cambia el nombre de un proyecto guardado que no está abierto. Se toca solo el nombre,
+ * sobre el registro tal cual, para no alterar nada más de lo guardado. No cambia la fecha
+ * de modificación: así la lista no se reordena bajo el cursor.
+ */
+export const renombrarProyectoGuardado = async (id: string, nombre: string): Promise<void> => {
+  const base = await abrirBase();
+  const transaccion = base.transaction(ALMACEN_PROYECTOS, 'readwrite');
+  const almacen = transaccion.objectStore(ALMACEN_PROYECTOS);
+  const registro: unknown = await esperar(almacen.get(id));
+  if (
+    !esRegistro(registro) ||
+    typeof registro.proyecto !== 'object' ||
+    registro.proyecto === null
+  ) {
+    return;
+  }
+  almacen.put({ ...registro, proyecto: { ...registro.proyecto, nombre } });
+  await completar(transaccion);
+};
+
 /** Guarda el archivo original de un audio. Solo hace falta una vez por audio. */
 export const guardarAudio = async (idAudio: string, archivo: Blob): Promise<void> => {
   const base = await abrirBase();

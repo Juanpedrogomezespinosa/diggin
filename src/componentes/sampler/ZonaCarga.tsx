@@ -1,16 +1,20 @@
 import { useStore } from '@nanostores/react';
 import { useEffect, useRef, useState, type DragEvent } from 'react';
 import { claseBoton, clasePanel } from '@/componentes/ui/clases';
+import { NombreEditable } from '@/componentes/sampler/NombreEditable';
 import { formatearTiempo } from '@/lib/duracion';
 import {
   $archivoDiggin,
   $estadoCarga,
+  $idProyecto,
   $proyecto,
+  LARGO_NOMBRE_PROYECTO,
   abrirArchivo,
   arrancarSampler,
   audioPrincipal,
   guardarDiggin,
   nuevoProyecto,
+  renombrarProyecto,
 } from '@/stores/sampler';
 
 const ACEPTA = 'audio/*,.mp3,.wav,.m4a,.aac,.ogg,.opus,.flac,.aif,.aiff,.diggin';
@@ -20,6 +24,7 @@ export const ZonaCarga = () => {
   const proyecto = useStore($proyecto);
   const estado = useStore($estadoCarga);
   const archivoDiggin = useStore($archivoDiggin);
+  const idProyecto = useStore($idProyecto);
   const [encima, setEncima] = useState(false);
   const entrada = useRef<HTMLInputElement>(null);
   const audio = audioPrincipal(proyecto);
@@ -81,10 +86,21 @@ export const ZonaCarga = () => {
         onDrop={alSoltar}
       >
         <div className="min-w-0">
-          <p className="truncate text-sm font-medium">{audio.nombreOriginal}</p>
-          <p className="text-xs text-texto-suave">
-            {formatearTiempo(audio.duracionSegundos)} ·{' '}
-            {origen === null ? 'Audio sin prompt' : `Prompt: ${proyecto?.nombre ?? ''}`}
+          {proyecto !== null && idProyecto !== null ? (
+            <NombreEditable
+              nombre={proyecto.nombre}
+              etiqueta="Nombre del proyecto"
+              largoMaximo={LARGO_NOMBRE_PROYECTO}
+              alGuardar={(nombre) => void renombrarProyecto(idProyecto, nombre)}
+              claseTexto="text-sm font-medium"
+              lapizVisible
+            />
+          ) : (
+            <p className="truncate text-sm font-medium">{proyecto?.nombre}</p>
+          )}
+          <p className="truncate text-xs text-texto-suave">
+            {audio.nombreOriginal} · {formatearTiempo(audio.duracionSegundos)} ·{' '}
+            {origen === null ? 'Audio sin prompt' : 'Desde un prompt del historial'}
           </p>
         </div>
         <div className="flex items-center gap-2">

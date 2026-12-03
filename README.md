@@ -117,6 +117,7 @@ En [`/sampler`](https://diggin-samples.vercel.app/sampler) (o con **Sampler →*
 **Guardar**
 
 - Cada proyecto **se guarda solo** en tu navegador mientras trabajas y aparece en **Mis proyectos**. Solo desaparece si lo eliminas tú.
+- Para **renombrar** un proyecto, haz doble clic en su nombre o pulsa ✎, arriba o en Mis proyectos.
 - **Guardar .diggin** (⌘S) crea un archivo con el proyecto y su audio para llevártelo a otro navegador u ordenador. En Chrome y Edge, ⌘S vuelve a guardar en el mismo archivo; en Safari y Firefox, descarga una copia cada vez.
 
 **Atajos de teclado**

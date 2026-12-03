@@ -1,5 +1,6 @@
 import { useStore } from '@nanostores/react';
 import { useState } from 'react';
+import { NombreEditable } from '@/componentes/sampler/NombreEditable';
 import { claseBoton, claseBotonPeligro, clasePanel } from '@/componentes/ui/clases';
 import { formatearTiempo } from '@/lib/duracion';
 import type { ResumenProyecto } from '@/lib/proyecto/almacen';
@@ -7,8 +8,10 @@ import {
   $estadoCarga,
   $idProyecto,
   $proyectos,
+  LARGO_NOMBRE_PROYECTO,
   abrirProyecto,
   borrarProyecto,
+  renombrarProyecto,
 } from '@/stores/sampler';
 
 const claseBotonPequeno = `${claseBoton} !px-2 !py-1 !text-xs`;
@@ -44,10 +47,17 @@ const Fila = ({ resumen, abierto, ocupado }: PropsFila) => {
       }`}
     >
       <div className="min-w-48 flex-1">
-        <p className="truncate text-sm font-medium">
-          {resumen.nombre}
-          {abierto && <span className="ml-2 text-xs font-normal text-acento-claro">Abierto</span>}
-        </p>
+        <div className="flex items-center gap-2 text-sm font-medium">
+          <NombreEditable
+            nombre={resumen.nombre}
+            etiqueta={`Nombre del proyecto ${resumen.nombre}`}
+            largoMaximo={LARGO_NOMBRE_PROYECTO}
+            alGuardar={(nombre) => void renombrarProyecto(resumen.id, nombre)}
+          />
+          {abierto && (
+            <span className="shrink-0 text-xs font-normal text-acento-claro">Abierto</span>
+          )}
+        </div>
         <p className="truncate text-xs text-texto-suave">
           {resumen.nombreAudio ?? 'Sin audio'} · {formatearTiempo(resumen.duracionSegundos)} ·{' '}
           {resumen.bpm} BPM · {resumen.cortes} {resumen.cortes === 1 ? 'corte' : 'cortes'} ·{' '}

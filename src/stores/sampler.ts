@@ -39,6 +39,7 @@ import {
   leerProyecto,
   listarProyectos,
   pedirPersistencia,
+  renombrarProyectoGuardado,
   type ResumenProyecto,
 } from '@/lib/proyecto/almacen';
 import {
@@ -462,6 +463,31 @@ export const nuevoProyecto = async (): Promise<void> => {
 };
 
 /** Borra para siempre un proyecto guardado. Si es el abierto, se cierra. */
+/** Longitud máxima del nombre de un proyecto. */
+export const LARGO_NOMBRE_PROYECTO = 80;
+
+/**
+ * Renombra un proyecto, esté abierto o no. Un nombre vacío no se acepta: se queda el
+ * anterior. No entra en "deshacer", que es solo para los cortes y la rejilla.
+ */
+export const renombrarProyecto = async (id: string, nombre: string): Promise<void> => {
+  const limpio = nombre.trim().slice(0, LARGO_NOMBRE_PROYECTO);
+  if (limpio.length === 0) return;
+  if ($idProyecto.get() === id) {
+    // El abierto se guarda como cualquier otro cambio (y la lista se refresca al guardar)
+    if ($proyecto.get()?.nombre !== limpio) {
+      modificarProyecto((proyecto) => ({ ...proyecto, nombre: limpio }));
+    }
+    return;
+  }
+  try {
+    await renombrarProyectoGuardado(id, limpio);
+    await refrescarProyectos();
+  } catch {
+    mostrarMensaje('No se ha podido cambiar el nombre del proyecto.');
+  }
+};
+
 export const borrarProyecto = async (id: string): Promise<void> => {
   if ($idProyecto.get() === id) {
     if (guardadoPendiente !== null) clearTimeout(guardadoPendiente);
