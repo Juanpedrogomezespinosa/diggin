@@ -85,6 +85,8 @@ export type Proyecto = {
   modificadoEn: string;
   diggin: DatosDiggin | null;
   tempo: Tempo;
+  /** Tempo de destino y tono con que suena y se exporta todo el proyecto. */
+  transformacion: Transformacion;
   audios: AudioProyecto[];
   cortes: Corte[];
   // Reservados para las fases siguientes. En la versión 1 se guardan tal cual.
@@ -92,6 +94,29 @@ export type Proyecto = {
   patrones: unknown[];
   mezclador: unknown;
   pistas: unknown[];
+};
+
+/**
+ * "conservar": tempo y tono independientes. "vinilo": como acelerar un disco, el tono
+ * sube o baja con la velocidad (más los semitonos que se elijan).
+ */
+export const MODOS_TONO = ['conservar', 'vinilo'] as const;
+export type ModoTono = (typeof MODOS_TONO)[number];
+
+export type Transformacion = {
+  /** BPM al que se lleva el audio. null = el tempo original. */
+  bpmDestino: number | null;
+  /** Cambio de tono en semitonos (admite decimales para afinar). */
+  semitonos: number;
+  modo: ModoTono;
+};
+
+export const SEMITONOS_MAXIMOS = 12;
+
+export const TRANSFORMACION_NEUTRA: Transformacion = {
+  bpmDestino: null,
+  semitonos: 0,
+  modo: 'conservar',
 };
 
 export const BPM_SAMPLER_MINIMO = 20;
@@ -110,6 +135,7 @@ export const crearProyecto = (nombre: string, diggin: DatosDiggin | null = null)
     modificadoEn: ahora,
     diggin,
     tempo: { bpm: diggin?.filtros.bpm ?? BPM_POR_DEFECTO, pulsosPorCompas: PULSOS_POR_DEFECTO },
+    transformacion: TRANSFORMACION_NEUTRA,
     audios: [],
     cortes: [],
     pads: [],

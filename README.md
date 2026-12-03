@@ -115,11 +115,18 @@ En [`/sampler`](https://diggin-samples.vercel.app/sampler) (o con **Sampler →*
 - **Marcar varios:** con la casilla de cada fila (Mayús + clic marca un rango), con ⌘ + clic en la onda o con X. Los marcados se pueden exportar o borrar juntos. **Eliminar todos** vacía la lista.
 - Todo se puede **deshacer** (hasta 30 pasos).
 
+**Tempo y tono**
+
+- **Tempo de destino** lleva el audio al BPM que quieras. Con la rejilla que sigue la música, además lo cuadra pulso a pulso: un audio de Gemini que iba de 91 a 94 sale a 94,00 clavado, como el warp de Ableton.
+- **Tono** lo sube o baja en semitonos (admite decimales para afinar).
+- **Conservar tono** cambia el tempo sin tocar el tono. **Como un vinilo** hace que el tono suba o baje con la velocidad, como en un plato o una SP-404.
+- Afecta a todo lo que suena y a todo lo que exportas. La onda, la rejilla y los cortes siguen en el tiempo del original. **Restablecer** vuelve al audio sin procesar.
+
 **Escuchar y exportar**
 
 - Con el **bucle** activado, cada corte que eliges suena en bucle. Con ← → recorres los cortes uno a uno.
 - La onda viaja hasta el corte que suena y el cursor lo sigue.
-- **WAV** exporta un corte; **Exportar todos (ZIP)** o **Exportar marcados (ZIP)** los exportan numerados. Llevan un fundido de 3 ms para que no hagan clic.
+- **WAV** exporta un corte; **Exportar todos (ZIP)** o **Exportar marcados (ZIP)** los exportan numerados. Salen con el tempo y el tono elegidos, y llevan un fundido de 3 ms para que no hagan clic.
 
 **Guardar**
 
@@ -220,7 +227,7 @@ public/                     # favicon.svg, favicon.ico, apple-touch-icon.png
 - Islas [React](https://react.dev/) 19
 - [Tailwind CSS](https://tailwindcss.com/) v4 con `@tailwindcss/vite`
 - [nanostores](https://github.com/nanostores/nanostores) para el estado compartido entre islas
-- [wavesurfer.js](https://wavesurfer.xyz/) para la forma de onda del sampler y [fflate](https://github.com/101arrowz/fflate) para los ZIP (`.diggin` y exportación)
+- [wavesurfer.js](https://wavesurfer.xyz/) para la forma de onda del sampler y [fflate](https://github.com/101arrowz/fflate) para los ZIP (`.diggin` y exportación), y [Signalsmith Stretch](https://signalsmith-audio.co.uk/code/stretch/) (MIT) para cambiar el tempo y el tono
 - TypeScript en modo `strictest`, sin `any`. Se usa TypeScript 6 porque `@astrojs/check` todavía no es compatible con la versión 7.
 
 **Convenciones:**

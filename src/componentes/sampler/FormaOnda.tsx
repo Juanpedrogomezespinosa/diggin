@@ -28,6 +28,9 @@ import {
   moverCorte,
   moverPulso,
   quitarMarcas,
+  AUDIO_ENTERO,
+  hayTransformacion,
+  reproducirAudioProcesado,
   recortarAlCorteElegido,
   recortarAudio,
   exportarRecorte,
@@ -188,13 +191,19 @@ export const FormaOnda = () => {
     const { inicio, fin } = zonaActual();
     instancia.setTime(inicio);
     if (inicio === 0) instancia.setScroll(0);
-    void instancia.play(inicio, fin);
+    // Con otro tempo u otro tono suena el audio procesado, no el de la onda
+    if (hayTransformacion($proyecto.get())) reproducirAudioProcesado(inicio);
+    else void instancia.play(inicio, fin);
   };
 
   /** Reproducir / pausa del audio entero, sin salir del recorte. */
   const alternarReproduccion = (): void => {
     const instancia = onda.current;
     if (instancia === null || !listoRef.current) return;
+    if ($corteSonando.get() === AUDIO_ENTERO) {
+      detenerCorte();
+      return;
+    }
     detener();
     if (instancia.isPlaying()) {
       instancia.pause();
@@ -202,6 +211,10 @@ export const FormaOnda = () => {
     }
     const { inicio, fin } = zonaActual();
     const ahora = instancia.getCurrentTime();
+    if (hayTransformacion($proyecto.get())) {
+      reproducirAudioProcesado(ahora);
+      return;
+    }
     // Desde donde está el cursor si cae dentro; si no, desde el comienzo del recorte
     void instancia.play(ahora >= inicio && ahora < fin - 0.05 ? ahora : inicio, fin);
   };
@@ -976,7 +989,7 @@ export const FormaOnda = () => {
             disabled={!listo}
             onClick={alternarReproduccion}
           >
-            {sonando ? 'Pausa' : 'Reproducir'}
+            {sonando || corteSonando === AUDIO_ENTERO ? 'Pausa' : 'Reproducir'}
           </button>
           <button
             type="button"
@@ -998,7 +1011,7 @@ export const FormaOnda = () => {
           </button>
           {corteSonando !== null && (
             <button type="button" className={claseBoton} onClick={detenerCorte}>
-              Parar corte
+              {corteSonando === AUDIO_ENTERO ? 'Parar' : 'Parar corte'}
             </button>
           )}
           <span className="font-mono text-sm" aria-live="off">

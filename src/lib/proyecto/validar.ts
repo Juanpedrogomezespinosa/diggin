@@ -6,6 +6,9 @@ import {
   CARPETA_AUDIO,
   FORMATO_PROYECTO,
   MODOS_REJILLA,
+  MODOS_TONO,
+  SEMITONOS_MAXIMOS,
+  TRANSFORMACION_NEUTRA,
   ORIGENES_AUDIO,
   ORIGENES_CORTE,
   PULSOS_POR_DEFECTO,
@@ -15,6 +18,7 @@ import {
   type DatosDiggin,
   type Proyecto,
   type Recorte,
+  type Transformacion,
   type Tempo,
 } from '@/lib/proyecto/formato';
 
@@ -47,6 +51,20 @@ const validarDiggin = (valor: unknown): DatosDiggin | null => {
     idHistorial: typeof idHistorial === 'string' ? idHistorial : null,
     prompt: valor['prompt'],
     filtros: normalizarFiltros(valor['filtros']),
+  };
+};
+
+/** Tempo de destino y tono. Lo que falte o esté dañado queda sin cambios. */
+const validarTransformacion = (valor: unknown): Transformacion => {
+  if (!esObjeto(valor)) return TRANSFORMACION_NEUTRA;
+  const { bpmDestino, semitonos } = valor;
+  return {
+    bpmDestino:
+      esNumero(bpmDestino) && bpmDestino >= BPM_SAMPLER_MINIMO && bpmDestino <= BPM_SAMPLER_MAXIMO
+        ? bpmDestino
+        : null,
+    semitonos: esNumero(semitonos) && Math.abs(semitonos) <= SEMITONOS_MAXIMOS ? semitonos : 0,
+    modo: opcion(MODOS_TONO, valor['modo'], 'conservar'),
   };
 };
 
@@ -182,6 +200,7 @@ export const validarProyecto = (valor: unknown): ResultadoValidacion => {
       modificadoEn: fecha(valor['modificadoEn'], creadoEn),
       diggin: validarDiggin(valor['diggin']),
       tempo: validarTempo(valor['tempo']),
+      transformacion: validarTransformacion(valor['transformacion']),
       audios: audiosUnicos,
       cortes,
       pads: lista(valor['pads']),

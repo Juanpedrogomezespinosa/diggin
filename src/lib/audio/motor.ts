@@ -49,6 +49,8 @@ type Reproduccion = {
   inicio: number;
   fin: number;
   bucle: boolean;
+  /** Si suena un audio procesado: de un segundo suyo al segundo del original. */
+  aOriginal: ((segundos: number) => number) | null;
 };
 
 let actual: Reproduccion | null = null;
@@ -76,6 +78,7 @@ export const reproducirTramo = (
   fin: number,
   bucle: boolean,
   alTerminar?: () => void,
+  aOriginal: ((segundos: number) => number) | null = null,
 ): void => {
   detener();
   const ctx = obtenerContexto();
@@ -101,7 +104,15 @@ export const reproducirTramo = (
     fuente.start(ahora, inicio, duracion);
   }
 
-  const reproduccion: Reproduccion = { fuente, ganancia, arranque: ahora, inicio, fin, bucle };
+  const reproduccion: Reproduccion = {
+    fuente,
+    ganancia,
+    arranque: ahora,
+    inicio,
+    fin,
+    bucle,
+    aOriginal,
+  };
   actual = reproduccion;
   fuente.onended = () => {
     if (actual !== reproduccion) return;
@@ -113,12 +124,20 @@ export const reproducirTramo = (
 /** true si hay un tramo sonando. */
 export const estaSonando = (): boolean => actual !== null;
 
-/** Segundo del audio que está sonando ahora, o null si no suena nada. */
+/**
+ * Segundo del audio original que está sonando ahora, o null si no suena nada. Si lo que
+ * suena es un audio procesado (otro tempo), se traduce al original para mover el cursor.
+ */
 export const posicionReproduccion = (): number | null => {
   if (actual === null) return null;
-  const { arranque, inicio, fin, bucle } = actual;
+  const { arranque, inicio, fin, bucle, aOriginal } = actual;
   const transcurrido = Math.max(0, obtenerContexto().currentTime - arranque);
   const duracion = fin - inicio;
-  if (duracion <= 0) return inicio;
-  return bucle ? inicio + (transcurrido % duracion) : Math.min(fin, inicio + transcurrido);
+  const posicion =
+    duracion <= 0
+      ? inicio
+      : bucle
+        ? inicio + (transcurrido % duracion)
+        : Math.min(fin, inicio + transcurrido);
+  return aOriginal === null ? posicion : aOriginal(posicion);
 };

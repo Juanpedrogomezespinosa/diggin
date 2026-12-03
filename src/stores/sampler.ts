@@ -25,6 +25,14 @@ import {
 } from '@/lib/audio/motor';
 import { detectarPulsos } from '@/lib/audio/pulsos';
 import {
+  entradaEn,
+  mapaTiempos,
+  procesarTramo,
+  salidaEn,
+  semitonosEfectivos,
+  transformacionActiva,
+} from '@/lib/audio/transformar';
+import {
   ajustarARejilla,
   crearRejilla,
   duracionResolucionEn,
@@ -64,6 +72,11 @@ import {
   type ModoRejilla,
   type Proyecto,
   type Recorte,
+  type Transformacion,
+  BPM_SAMPLER_MAXIMO as BPM_DESTINO_MAXIMO,
+  BPM_SAMPLER_MINIMO as BPM_DESTINO_MINIMO,
+  SEMITONOS_MAXIMOS,
+  TRANSFORMACION_NEUTRA,
 } from '@/lib/proyecto/formato';
 import { resumenFiltros } from '@/lib/resumen';
 import { mostrarMensaje } from '@/stores/interfaz';
@@ -1118,19 +1131,185 @@ export const trocear = (id: string, division: Division): void => {
 
 // --- Escucha ---
 
+// --- Tempo y tono ---
+
+/** Lo que marca $corteSonando mientras suena el audio entero procesado (no es un corte). */
+export const AUDIO_ENTERO = '__audio-entero__';
+
+/** Un tramo listo para sonar: el original o el procesado con el tempo y el tono. */
+type TramoSonoro = {
+  buffer: AudioBuffer;
+  inicio: number;
+  fin: number;
+  /** null si es el original; si no, traduce un segundo del procesado al original. */
+  aOriginal: ((segundos: number) => number) | null;
+  /** Del original al procesado (para empezar a sonar desde un punto). */
+  aProcesado: (segundos: number) => number;
+};
+
+/** Tramos ya procesados, para no repetir el cálculo al escuchar o exportar otra vez. */
+const procesados = new Map<string, Promise<AudioBuffer>>();
+const LIMITE_PROCESADOS = 24;
+
+/**
+ * El tramo [inicio, fin) de un audio tal como suena con el tempo y el tono del proyecto.
+ * Si no hay transformación, es el original sin tocar.
+ */
+const tramoSonoro = async (
+  idAudio: string,
+  inicio: number,
+  fin: number,
+): Promise<TramoSonoro | null> => {
+  const proyecto = $proyecto.get();
+  const audio = proyecto?.audios.find((candidato) => candidato.id === idAudio);
+  const buffer = obtenerDecodificado(idAudio);
+  if (proyecto === null || audio === undefined || buffer === undefined) return null;
+  const { transformacion } = proyecto;
+  if (!transformacionActiva(transformacion)) {
+    return { buffer, inicio, fin, aOriginal: null, aProcesado: (segundos) => segundos };
+  }
+  const mapa = mapaTiempos(
+    crearRejilla(proyecto.tempo, audio),
+    inicio,
+    fin,
+    transformacion.bpmDestino,
+  );
+  const semitonos = semitonosEfectivos(transformacion, mapa);
+  const clave = JSON.stringify([
+    idAudio,
+    semitonos.toFixed(4),
+    mapa.map(({ entrada, salida }) => [entrada.toFixed(5), salida.toFixed(5)]),
+  ]);
+  let pendiente = procesados.get(clave);
+  if (pendiente === undefined) {
+    pendiente = procesarTramo(buffer, inicio, fin, mapa, semitonos);
+    procesados.set(clave, pendiente);
+    // Si falla, que se pueda reintentar
+    pendiente.catch(() => procesados.delete(clave));
+    if (procesados.size > LIMITE_PROCESADOS) {
+      const masAntiguo = procesados.keys().next().value;
+      if (masAntiguo !== undefined) procesados.delete(masAntiguo);
+    }
+  }
+  const procesado = await pendiente;
+  return {
+    buffer: procesado,
+    inicio: 0,
+    fin: procesado.duration,
+    aOriginal: (segundos) => entradaEn(mapa, segundos),
+    aProcesado: (segundos) => salidaEn(mapa, segundos),
+  };
+};
+
+/**
+ * tramoSonoro con aviso: si hay que procesar, se ve "Procesando…" mientras tanto.
+ * Devuelve null si falla (y avisa).
+ */
+const prepararTramo = async (
+  idAudio: string,
+  inicio: number,
+  fin: number,
+  texto = 'Procesando el tempo y el tono…',
+): Promise<TramoSonoro | null> => {
+  const proyecto = $proyecto.get();
+  const hayQueProcesar = proyecto !== null && transformacionActiva(proyecto.transformacion);
+  if (hayQueProcesar) $estadoCarga.set({ tipo: 'cargando', texto });
+  try {
+    return await tramoSonoro(idAudio, inicio, fin);
+  } catch {
+    mostrarMensaje('No se ha podido procesar el audio con este tempo y tono.');
+    return null;
+  } finally {
+    if (hayQueProcesar) $estadoCarga.set({ tipo: 'inactivo' });
+  }
+};
+
+/** Cada escucha nueva invalida las que estuvieran procesándose todavía. */
+let turnoEscucha = 0;
+
 export const detenerCorte = (): void => {
+  turnoEscucha += 1;
   detener();
   $corteSonando.set(null);
 };
 
 /** Reproduce un corte una vez o en bucle; lo que estuviera sonando se para. */
 export const escucharCorte = (id: string, bucle: boolean = $bucle.get()): void => {
+  const corte = $proyecto.get()?.cortes.find((candidato) => candidato.id === id);
+  if (corte === undefined) return;
+  turnoEscucha += 1;
+  const turno = turnoEscucha;
+  void prepararTramo(corte.audio, corte.inicio, corte.fin).then((tramo) => {
+    if (tramo === null || turno !== turnoEscucha) return;
+    reproducirTramo(
+      tramo.buffer,
+      tramo.inicio,
+      tramo.fin,
+      bucle,
+      () => $corteSonando.set(null),
+      tramo.aOriginal,
+    );
+    $corteSonando.set(id);
+  });
+};
+
+/**
+ * Reproduce el audio entero (o el recorte) con el tempo y el tono, desde un segundo del
+ * original. Sin transformación, lo reproduce la forma de onda y esto no hace falta.
+ */
+export const reproducirAudioProcesado = (desde: number): void => {
+  const audio = audioPrincipal($proyecto.get());
+  if (audio === undefined) return;
+  const { inicio, fin } = zonaDe(audio);
+  turnoEscucha += 1;
+  const turno = turnoEscucha;
+  void prepararTramo(audio.id, inicio, fin).then((tramo) => {
+    if (tramo === null || turno !== turnoEscucha) return;
+    const arranque = desde >= inicio && desde < fin - 0.05 ? tramo.aProcesado(desde) : 0;
+    reproducirTramo(
+      tramo.buffer,
+      arranque,
+      tramo.fin,
+      false,
+      () => $corteSonando.set(null),
+      tramo.aOriginal,
+    );
+    $corteSonando.set(AUDIO_ENTERO);
+  });
+};
+
+/** true si el tempo o el tono del proyecto cambian lo que suena. */
+export const hayTransformacion = (proyecto: Proyecto | null): boolean =>
+  proyecto !== null && transformacionActiva(proyecto.transformacion);
+
+/**
+ * Cambia el tempo de destino, el tono o el modo. No entra en "deshacer": es un ajuste de
+ * escucha y exportación, no una edición de los cortes.
+ */
+export const cambiarTransformacion = (cambio: Partial<Transformacion>): void => {
   const proyecto = $proyecto.get();
-  const corte = proyecto?.cortes.find((candidato) => candidato.id === id);
-  const buffer = corte === undefined ? undefined : obtenerDecodificado(corte.audio);
-  if (corte === undefined || buffer === undefined) return;
-  reproducirTramo(buffer, corte.inicio, corte.fin, bucle, () => $corteSonando.set(null));
-  $corteSonando.set(id);
+  if (proyecto === null) return;
+  const nueva = { ...proyecto.transformacion, ...cambio };
+  if (nueva.bpmDestino !== null) {
+    if (!Number.isFinite(nueva.bpmDestino)) return;
+    nueva.bpmDestino =
+      Math.round(
+        Math.min(BPM_DESTINO_MAXIMO, Math.max(BPM_DESTINO_MINIMO, nueva.bpmDestino)) * 100,
+      ) / 100;
+  }
+  if (!Number.isFinite(nueva.semitonos)) return;
+  nueva.semitonos =
+    Math.round(Math.min(SEMITONOS_MAXIMOS, Math.max(-SEMITONOS_MAXIMOS, nueva.semitonos)) * 100) /
+    100;
+  modificarProyecto((actual) => ({ ...actual, transformacion: nueva }));
+  // Lo que suena pasa a sonar con el ajuste nuevo
+  const sonando = $corteSonando.get();
+  if (sonando === AUDIO_ENTERO) detenerCorte();
+  else if (sonando !== null && $bucle.get()) escucharCorte(sonando, true);
+};
+
+export const restablecerTransformacion = (): void => {
+  cambiarTransformacion(TRANSFORMACION_NEUTRA);
 };
 
 export const alternarBucle = (): void => {
@@ -1211,60 +1390,91 @@ export const recortarAlCorteElegido = (): void => {
   if (corte !== undefined) recortarAudio({ inicio: corte.inicio, fin: corte.fin });
 };
 
-/** Exporta la parte recortada del audio como WAV. */
-export const exportarRecorte = (): void => {
+/** Exporta la parte recortada del audio como WAV, con el tempo y el tono del proyecto. */
+export const exportarRecorte = async (): Promise<void> => {
   const proyecto = $proyecto.get();
   const audio = audioPrincipal(proyecto);
-  const buffer = audio === undefined ? undefined : obtenerDecodificado(audio.id);
-  if (proyecto === null || audio === undefined || buffer === undefined) return;
+  if (proyecto === null || audio === undefined) return;
   const { inicio, fin } = zonaDe(audio);
-  const wav = new Blob([codificarWav(muestrasDe(buffer), inicio, fin)], { type: 'audio/wav' });
-  descargarArchivo(wav, nombreArchivoSeguro(`${proyecto.nombre} - recorte`, 'wav'));
+  const wav = await wavDeTramo(audio.id, inicio, fin);
+  if (wav === null) return;
+  descargarArchivo(
+    new Blob([wav], { type: 'audio/wav' }),
+    nombreArchivoSeguro(`${proyecto.nombre} - recorte`, 'wav'),
+  );
 };
 
 // --- Exportar ---
 
-const wavDeCorte = (corte: Corte): Blob | null => {
-  const buffer = obtenerDecodificado(corte.audio);
-  if (buffer === undefined) return null;
-  return new Blob([codificarWav(muestrasDe(buffer), corte.inicio, corte.fin)], {
-    type: 'audio/wav',
-  });
+/** WAV de un tramo tal como suena: con el tempo y el tono del proyecto. */
+const wavDeTramo = async (
+  idAudio: string,
+  inicio: number,
+  fin: number,
+  texto?: string,
+): Promise<Uint8Array<ArrayBuffer> | null> => {
+  const tramo = await prepararTramo(idAudio, inicio, fin, texto);
+  return tramo === null ? null : codificarWav(muestrasDe(tramo.buffer), tramo.inicio, tramo.fin);
 };
 
-export const exportarCorte = (id: string): void => {
+export const exportarCorte = async (id: string): Promise<void> => {
   const corte = $proyecto.get()?.cortes.find((candidato) => candidato.id === id);
   if (corte === undefined) return;
-  const wav = wavDeCorte(corte);
-  if (wav !== null) descargarArchivo(wav, nombreArchivoSeguro(corte.nombre, 'wav'));
+  const wav = await wavDeTramo(corte.audio, corte.inicio, corte.fin);
+  if (wav !== null) {
+    descargarArchivo(
+      new Blob([wav], { type: 'audio/wav' }),
+      nombreArchivoSeguro(corte.nombre, 'wav'),
+    );
+  }
+};
+
+/** Texto del LEEME de los ZIP: tempo (y tono) con que salen los cortes. */
+const textoTempo = (proyecto: Proyecto): string => {
+  const sigueMusica = audioPrincipal(proyecto)?.rejilla === 'musica';
+  const { bpmDestino, semitonos, modo } = proyecto.transformacion;
+  const original = `${proyecto.tempo.bpm} BPM${sigueMusica ? ' de media' : ''}`;
+  const lineas = [
+    bpmDestino === null
+      ? `Tempo: ${original}.`
+      : `Tempo: ${bpmDestino} BPM (el original iba a ${original}${sigueMusica ? ', cuadrado pulso a pulso' : ''}).`,
+  ];
+  if (semitonos !== 0) lineas.push(`Tono: ${semitonos > 0 ? '+' : ''}${semitonos} semitonos.`);
+  if (bpmDestino !== null && modo === 'vinilo') {
+    lineas.push('Modo vinilo: el tono sigue a la velocidad, como al acelerar un disco.');
+  }
+  return lineas.join('\n');
 };
 
 /**
  * Exporta cortes como WAV dentro de un ZIP: todos o solo los marcados. Llevan el mismo
  * número que en la lista, para encontrarlos.
  */
-export const exportarCortes = (soloMarcados: boolean): void => {
+export const exportarCortes = async (soloMarcados: boolean): Promise<void> => {
   const proyecto = $proyecto.get();
   if (proyecto === null || proyecto.cortes.length === 0) return;
   const marcados = $cortesMarcados.get();
   if (soloMarcados && marcados.size === 0) return;
   const digitos = String(proyecto.cortes.length).length;
   const contenido: Zippable = {};
-  proyecto.cortes.forEach((corte, indice) => {
-    if (soloMarcados && !marcados.has(corte.id)) return;
-    const buffer = obtenerDecodificado(corte.audio);
-    if (buffer === undefined) return;
+  const elegidos = proyecto.cortes
+    .map((corte, indice) => ({ corte, indice }))
+    .filter(({ corte }) => !soloMarcados || marcados.has(corte.id));
+  for (const [posicion, { corte, indice }] of elegidos.entries()) {
+    // Uno detrás de otro: procesar muchos a la vez llenaría la memoria
+    const wav = await wavDeTramo(
+      corte.audio,
+      corte.inicio,
+      corte.fin,
+      `Procesando ${posicion + 1} de ${elegidos.length}…`,
+    );
+    if (wav === null) return;
     const numero = String(indice + 1).padStart(digitos, '0');
     // Los WAV casi no se comprimen: se guardan tal cual para ir más rápido
-    contenido[nombreArchivoSeguro(`${numero} ${corte.nombre}`, 'wav')] = [
-      codificarWav(muestrasDe(buffer), corte.inicio, corte.fin),
-      { level: 0 },
-    ];
-  });
-  const sigueMusica = audioPrincipal(proyecto)?.rejilla === 'musica';
+    contenido[nombreArchivoSeguro(`${numero} ${corte.nombre}`, 'wav')] = [wav, { level: 0 }];
+  }
   contenido['LEEME.txt'] = strToU8(
-    `Cortes de "${proyecto.nombre}" exportados con Diggin'.\n` +
-      `Tempo${sigueMusica ? ' medio' : ''}: ${proyecto.tempo.bpm} BPM.\n`,
+    `Cortes de "${proyecto.nombre}" exportados con Diggin'.\n${textoTempo(proyecto)}\n`,
   );
   const zip = zipSync(contenido);
   descargarArchivo(
@@ -1273,4 +1483,4 @@ export const exportarCortes = (soloMarcados: boolean): void => {
   );
 };
 
-export const exportarTodos = (): void => exportarCortes(false);
+export const exportarTodos = (): Promise<void> => exportarCortes(false);
