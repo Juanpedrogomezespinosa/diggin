@@ -1,3 +1,5 @@
+import { crearConfiguracionPads, type ConfiguracionPads } from '@/lib/pads/formato';
+
 import type { Filtros } from '@/tipos/filtros';
 
 /** Identificador del formato dentro de proyecto.json. */
@@ -89,8 +91,9 @@ export type Proyecto = {
   transformacion: Transformacion;
   audios: AudioProyecto[];
   cortes: Corte[];
+  /** Los 4 bancos de pads, sus efectos y envolventes (página /pads). */
+  pads: ConfiguracionPads;
   // Reservados para las fases siguientes. En la versión 1 se guardan tal cual.
-  pads: unknown[];
   patrones: unknown[];
   mezclador: unknown;
   pistas: unknown[];
@@ -138,7 +141,7 @@ export const crearProyecto = (nombre: string, diggin: DatosDiggin | null = null)
     transformacion: TRANSFORMACION_NEUTRA,
     audios: [],
     cortes: [],
-    pads: [],
+    pads: crearConfiguracionPads(),
     patrones: [],
     mezclador: null,
     pistas: [],

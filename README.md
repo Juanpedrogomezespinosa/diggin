@@ -14,6 +14,7 @@ Antes, el sample perfecto se buscaba en cajas de vinilos: _diggin' in the crates
 - [Cómo usarlo](#cómo-usarlo)
 - [El sampler](#el-sampler)
 - [El editor](#el-editor)
+- [Los pads](#los-pads)
 - [Cómo configurar Gemini](#cómo-configurar-gemini)
 - [Instalación en local](#instalación-en-local)
 - [Estructura del proyecto](#estructura-del-proyecto)
@@ -185,6 +186,33 @@ En `/editor`, un editor de audio al estilo de Edison: abre un audio (o grábalo)
 | Rueda                     | Zoom (con Mayús, desplazar)          |
 | + / − / 0                 | Acercar / alejar / ver todo          |
 
+## Los pads
+
+En `/pads`, 4 bancos (A–D) de 16 pads al estilo de la SP-404 y la MPC, con los cortes del proyecto del sampler.
+
+- **Vinculados al sampler:** cada pad apunta a un corte. Si mueves el corte en el sampler, el pad cambia con él; si lo borras, el pad sigue sonando con el tramo que tenía ("desvinculado"). Suenan con el tempo y el tono del proyecto. Asigna con "→ Pad" en la lista de cortes del sampler, arrastrando un corte a un pad o con doble clic (va al pad elegido). Arrastra un pad sobre otro para intercambiarlos.
+- **Por pad:** volumen, panorama, tono (como en la SP-404, más agudo es más rápido), afinación fina, reverse, modo (una vez, mientras pulsas o bucle), grupo de corte (choke), filtro con resonancia, salida (máster, Bus 1 o Bus 2) y envolvente ADSR.
+- **Asignar todos a la vez:** en `/pads`, "Repartir los N en A1–…" pone todos los cortes en orden desde el pad 1 del banco que ves (si son más de 16, siguen en los bancos de después) y "Vaciar el banco" lo deja limpio. En el sampler, marca varios cortes y pulsa "Marcados → Pads": van en orden a los pads vacíos.
+- **Un pad a la vez (para samplear):** "Un pad a la vez" mete los 16 pads del banco en su grupo de corte: al tocar uno, se calla el que sonaba. Con "Elegir pads", tocar un pad (ratón, teclado o MPD) lo mete o lo saca del grupo; los que están dentro llevan la marca MONO. Cada banco tiene su grupo, así que no se cortan con los de otros bancos.
+- **ADSR en tres niveles:** la del pad, si no la del banco y, si no, la global.
+- **Efectos:** Bus 1, Bus 2 y máster, cada uno con un efecto (filtro DJ, isolator, lo-fi, vinilo, compresor, delay, reverb o stutter), 3 parámetros y su volumen. Los delay y stutter van a tempo.
+- **Full Level:** todos los golpes a velocidad máxima.
+- **16 Levels:** los 16 pads tocan el pad elegido con 16 valores de velocidad, tono, filtro, ataque o decaimiento.
+- **Note Repeat:** mantén un pad y se repite a 1/4, 1/8, 1/16, 1/32 o en tresillos, con swing, al tempo del proyecto.
+- **Teclado:** 1-4 / Q-R / A-F / Z-V son la rejilla de 4 × 4 (1-4 arriba, como los pads 13-16); `[` y `]` cambian de banco; Esc para todo. Con el ratón, más arriba en el pad suena más fuerte; Mayús + clic elige un pad sin tocarlo.
+- La configuración de los pads se guarda en el proyecto (y viaja en el `.diggin`).
+
+### Akai MPD226 (y otros controladores MIDI)
+
+Web MIDI solo funciona en Chrome, Edge y Opera.
+
+- **Pads:** las notas 36 a 99 son A1–D16, como el preset de fábrica de la MPD226 (los 4 bancos de pads de la MPD cambian el banco que se ve). Si tu preset empieza en otra nota, pulsa "Detectar pads" y toca el pad 1 del banco A. Los pads responden en cualquier canal.
+- **Asistente:** mapea los Q-Links, faders y botones de los 3 bancos de control en 10 pasos, moviendo 4 controles de izquierda a derecha en cada uno. Banco A: buses de efectos. Banco B: máster, ADSR y modos. Banco C: pad elegido y Note Repeat. Al final, el transporte.
+- **MIDI learn:** "Aprender" en cualquier destino y mueve el control. Un control solo hace una cosa y una cosa solo tiene un control. El mapa se guarda en el navegador.
+- **Transporte:** Play y Stop de la MPD (en MIDI o en MMC; MMC necesita el permiso de SysEx, botón "Permitir el transporte MMC").
+- **Reloj MIDI:** con Play, la página manda reloj MIDI a la MPD, para que su propio Note Repeat vaya al tempo del proyecto.
+- **Monitor:** lo último que llega de la MPD, para comprobar qué manda cada control.
+
 ## Cómo configurar Gemini
 
 1. Abre [Gemini](https://gemini.google.com/) y, en el cuadro de texto, elige la herramienta **Música**.
@@ -240,14 +268,16 @@ src/
 │   ├── almacenamiento.ts   # lectura y validación de localStorage
 │   ├── audio/              # sampler: motor (Web Audio), rejilla, cortes automáticos, WAV
 │   ├── editor/             # editor: formato, operaciones, historial (aplicar), grabar, IndexedDB
+│   ├── pads/               # pads: formato, validación, motor de voces, efectos, MIDI
 │   └── proyecto/           # sampler: formato .diggin, validación, ZIP, IndexedDB
 ├── stores/                 # estado compartido entre islas (nanostores)
 ├── hooks/                  # useStorePersistido (evita errores de hidratación)
 ├── componentes/            # islas: PanelFiltros, EditorSecciones, ResultadoPrompt, PanelPresets, PanelHistorial
 │   ├── sampler/            # islas del sampler: ZonaCarga, ListaProyectos, ControlesRejilla, FormaOnda, ListaCortes
-│   └── editor/             # islas del editor: ZonaEditor, ListaEdiciones, OndaEditor, Herramientas, HistorialEdicion
+│   ├── editor/             # islas del editor: ZonaEditor, ListaEdiciones, OndaEditor, Herramientas, HistorialEdicion
+│   └── pads/               # islas de los pads: CabeceraPads, RejillaPads, CortesPads, EditorPad, PanelEfectos, PanelInterpretacion, PanelMidi
 ├── layouts/Base.astro
-├── pages/                  # index.astro (generador), sampler.astro y editor.astro
+├── pages/                  # index.astro (generador), sampler.astro, editor.astro y pads.astro
 └── estilos/global.css
 public/                     # favicon.svg, favicon.ico, apple-touch-icon.png
 ```

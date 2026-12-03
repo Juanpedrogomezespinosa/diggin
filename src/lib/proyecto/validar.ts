@@ -1,4 +1,5 @@
 import { normalizarFiltros } from '@/lib/almacenamiento';
+import { validarPads } from '@/lib/pads/validar';
 import {
   BPM_POR_DEFECTO,
   BPM_SAMPLER_MAXIMO,
@@ -203,7 +204,7 @@ export const validarProyecto = (valor: unknown): ResultadoValidacion => {
       transformacion: validarTransformacion(valor['transformacion']),
       audios: audiosUnicos,
       cortes,
-      pads: lista(valor['pads']),
+      pads: validarPads(valor['pads']),
       patrones: lista(valor['patrones']),
       mezclador: valor['mezclador'] ?? null,
       pistas: lista(valor['pistas']),

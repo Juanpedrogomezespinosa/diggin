@@ -21,6 +21,8 @@ import {
   borrarTodos,
   detenerCorte,
   editarEnEditor,
+  mandarCorteAPad,
+  mandarMarcadosAPads,
   escucharCorte,
   exportarCorte,
   exportarCortes,
@@ -204,6 +206,15 @@ const Fila = ({ corte, numero, rejilla, elegido, sonando, marcado }: PropsFila) 
         <button
           type="button"
           className={claseBotonPequeno}
+          aria-label={`Asignar ${corte.nombre} al primer pad libre`}
+          title="Lo pone en el primer pad libre (de A1 a D16)"
+          onClick={() => mandarCorteAPad(corte.id)}
+        >
+          → Pad
+        </button>
+        <button
+          type="button"
+          className={claseBotonPequeno}
           aria-label={`Borrar ${corte.nombre}`}
           onClick={() => borrarCorte(corte.id)}
         >
@@ -286,6 +297,14 @@ export const ListaCortes = () => {
           </span>
           <button type="button" className={claseBotonPequeno} onClick={() => exportarCortes(true)}>
             Exportar marcados (ZIP)
+          </button>
+          <button
+            type="button"
+            className={claseBotonPequeno}
+            onClick={mandarMarcadosAPads}
+            title="En orden, a los pads vacíos (de A1 a D16)"
+          >
+            Marcados → Pads
           </button>
           <button
             type="button"

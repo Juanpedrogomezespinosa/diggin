@@ -1,0 +1,60 @@
+---
+import Base from '@/layouts/Base.astro';
+import { Mensaje } from '@/componentes/Mensaje';
+import { CabeceraPads } from '@/componentes/pads/CabeceraPads';
+import { CortesPads } from '@/componentes/pads/CortesPads';
+import { EditorPad } from '@/componentes/pads/EditorPad';
+import { PanelEfectos } from '@/componentes/pads/PanelEfectos';
+import { PanelInterpretacion } from '@/componentes/pads/PanelInterpretacion';
+import { PanelMidi } from '@/componentes/pads/PanelMidi';
+import { RejillaPads } from '@/componentes/pads/RejillaPads';
+
+const claseEnlace =
+  'rounded-md border border-borde-fuerte bg-superficie px-3 py-1.5 text-sm font-medium text-texto transition-colors hover:bg-superficie-alta';
+---
+
+<Base titulo="Diggin' · Pads">
+  <main class="mx-auto max-w-7xl space-y-6 px-4 py-8">
+    <header class="flex flex-wrap items-end justify-between gap-3">
+      <div>
+        <h1 class="text-3xl font-bold tracking-tight">
+          Diggin<span class="text-acento">'</span>
+          <span class="font-normal text-texto-suave">· Pads</span>
+        </h1>
+        <p class="mt-1 text-sm text-texto-suave">
+          Toca los cortes del sampler en 4 bancos de 16 pads, con efectos, 16 Levels y Note Repeat.
+        </p>
+      </div>
+      <nav aria-label="Secciones" class="flex gap-2">
+        <a href="/" class={claseEnlace}>
+          ← Generador
+        </a>
+        <a href="/sampler" class={claseEnlace}>
+          Sampler
+        </a>
+        <a href="/editor" class={claseEnlace}>
+          Editor
+        </a>
+      </nav>
+    </header>
+
+    <!-- Estas islas usan el audio y el MIDI del navegador: no se renderizan en el servidor -->
+    <CabeceraPads client:only="react">
+      <p
+        slot="fallback"
+        class="rounded-xl border border-borde bg-panel p-5 text-sm text-texto-suave"
+      >
+        Cargando los pads…
+      </p>
+    </CabeceraPads>
+    <div class="grid gap-6 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+      <RejillaPads client:only="react" />
+      <CortesPads client:only="react" />
+    </div>
+    <PanelInterpretacion client:only="react" />
+    <EditorPad client:only="react" />
+    <PanelEfectos client:only="react" />
+    <PanelMidi client:only="react" />
+    <Mensaje client:only="react" />
+  </main>
+</Base>

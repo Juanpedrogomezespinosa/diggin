@@ -1,0 +1,239 @@
+import { crearRanura, prepararEfectos, type Ranura } from '@/lib/pads/efectos';
+import {
+  RANURAS_EFECTO,
+  adsrEfectiva,
+  type ConfiguracionPads,
+  type RanuraEfecto,
+  type Variacion,
+} from '@/lib/pads/formato';
+
+// Motor de los pads: cada golpe es una voz (buffer → filtro → envolvente → velocidad →
+// panorama) que va al máster o a un bus de efectos. Todo se programa en el reloj del
+// AudioContext, así que el Note Repeat cae exacto aunque el hilo principal vaya cargado.
+
+/** Voces a la vez como mucho. Si se pasa, se corta la más antigua. */
+const POLIFONIA = 48;
+/** Fundido al cortar una voz (otra del mismo pad o de su grupo), en segundos. */
+const CORTE_RAPIDO = 0.006;
+
+export type Disparo = {
+  banco: number;
+  indice: number;
+  /** 1 a 127. */
+  velocidad: number;
+  /** Momento en el reloj del contexto. Por defecto, ya. */
+  cuando?: number;
+  variacion?: Variacion;
+};
+
+type Voz = {
+  clave: string;
+  grupo: number;
+  fuente: AudioBufferSourceNode;
+  envolvente: GainNode;
+  nodos: AudioNode[];
+  /** Si espera a que se suelte el pad para apagarse. */
+  sostenida: boolean;
+  liberacion: number;
+  /** Ya se está apagando (soltada o cortada). */
+  apagandose: boolean;
+  terminada: boolean;
+};
+
+export const clavePad = (banco: number, indice: number): string => `${banco}-${indice}`;
+
+const invertidos = new WeakMap<AudioBuffer, AudioBuffer>();
+
+const alReves = (buffer: AudioBuffer): AudioBuffer => {
+  const enCache = invertidos.get(buffer);
+  if (enCache !== undefined) return enCache;
+  const copia = new AudioBuffer({
+    length: buffer.length,
+    numberOfChannels: buffer.numberOfChannels,
+    sampleRate: buffer.sampleRate,
+  });
+  for (let canal = 0; canal < buffer.numberOfChannels; canal += 1) {
+    const datos = buffer.getChannelData(canal).slice();
+    datos.reverse();
+    copia.getChannelData(canal).set(datos);
+  }
+  invertidos.set(buffer, copia);
+  return copia;
+};
+
+export type MotorPads = {
+  configurar: (configuracion: ConfiguracionPads, bpm: number) => void;
+  /** Sonido de cada pad, por su clave. */
+  ponerSonido: (clave: string, buffer: AudioBuffer | null) => void;
+  tieneSonido: (clave: string) => boolean;
+  disparar: (disparo: Disparo) => void;
+  /** El pad se ha soltado: las voces que esperaban (mantener o bucle) se apagan. */
+  soltar: (banco: number, indice: number, cuando?: number) => void;
+  /** true si el pad tiene alguna voz sonando que no se esté apagando. */
+  estaSonando: (banco: number, indice: number) => boolean;
+  pararTodo: () => void;
+  ahora: () => number;
+};
+
+export const crearMotorPads = async (
+  contexto: AudioContext,
+  alCambiarSonando: (sonando: ReadonlySet<string>) => void,
+): Promise<MotorPads> => {
+  await prepararEfectos(contexto);
+  const ranuras = Object.fromEntries(
+    RANURAS_EFECTO.map((ranura) => [ranura, crearRanura(contexto)]),
+  ) as Record<RanuraEfecto, Ranura>;
+  // Los buses van al máster y el máster, a los altavoces
+  ranuras.bus1.salida.connect(ranuras.master.entrada);
+  ranuras.bus2.salida.connect(ranuras.master.entrada);
+  ranuras.master.salida.connect(contexto.destination);
+
+  let configuracion: ConfiguracionPads | null = null;
+  const sonidos = new Map<string, AudioBuffer>();
+  const voces: Voz[] = [];
+
+  const avisar = (): void => {
+    alCambiarSonando(new Set(voces.filter((voz) => !voz.terminada).map((voz) => voz.clave)));
+  };
+
+  const apagar = (voz: Voz, cuando: number, duracion: number): void => {
+    if (voz.terminada) return;
+    voz.apagandose = true;
+    const g = voz.envolvente.gain;
+    g.cancelAndHoldAtTime(cuando);
+    g.linearRampToValueAtTime(0, cuando + duracion);
+    try {
+      voz.fuente.stop(cuando + duracion + 0.005);
+    } catch {
+      // Ya estaba parada
+    }
+  };
+
+  const quitar = (voz: Voz): void => {
+    if (voz.terminada) return;
+    voz.terminada = true;
+    for (const nodo of voz.nodos) nodo.disconnect();
+    const indice = voces.indexOf(voz);
+    if (indice !== -1) voces.splice(indice, 1);
+    avisar();
+  };
+
+  const disparar = ({ banco, indice, velocidad, cuando, variacion }: Disparo): void => {
+    const pad = configuracion?.bancos[banco]?.[indice];
+    const clave = clavePad(banco, indice);
+    const original = sonidos.get(clave);
+    if (configuracion === null || pad === undefined || original === undefined) return;
+    const t = Math.max(contexto.currentTime, cuando ?? contexto.currentTime);
+
+    // El mismo pad se corta a sí mismo, y los de su grupo se cortan entre sí
+    for (const voz of voces) {
+      if (voz.clave === clave || (pad.grupo > 0 && voz.grupo === pad.grupo))
+        apagar(voz, t, CORTE_RAPIDO);
+    }
+    // Límite de voces
+    const vivas = voces.filter((voz) => !voz.terminada);
+    if (vivas.length >= POLIFONIA) {
+      const vieja = vivas[0];
+      if (vieja !== undefined) apagar(vieja, t, CORTE_RAPIDO);
+    }
+
+    const buffer = pad.reverse ? alReves(original) : original;
+    const fuente = contexto.createBufferSource();
+    fuente.buffer = buffer;
+    const semitonos = (variacion?.semitonos ?? 0) + pad.semitonos + pad.afinacion / 100;
+    fuente.playbackRate.value = 2 ** (semitonos / 12);
+    const nodos: AudioNode[] = [fuente];
+    let ultimo: AudioNode = fuente;
+
+    const frecuencia = variacion?.frecuencia;
+    if (pad.filtro !== 'ninguno' || frecuencia !== undefined) {
+      const filtro = contexto.createBiquadFilter();
+      filtro.type = pad.filtro === 'pasoAlto' ? 'highpass' : 'lowpass';
+      filtro.frequency.value = frecuencia ?? pad.frecuencia;
+      filtro.Q.value = pad.resonancia;
+      ultimo.connect(filtro);
+      ultimo = filtro;
+      nodos.push(filtro);
+    }
+
+    const adsr = adsrEfectiva(configuracion, banco, pad);
+    const ataque = Math.max(0.001, variacion?.ataque ?? adsr.ataque);
+    const decaimiento = Math.max(0.001, variacion?.decaimiento ?? adsr.decaimiento);
+    const envolvente = contexto.createGain();
+    const g = envolvente.gain;
+    g.setValueAtTime(0, t);
+    g.linearRampToValueAtTime(1, t + ataque);
+    g.linearRampToValueAtTime(adsr.sostenido, t + ataque + decaimiento);
+    ultimo.connect(envolvente);
+    nodos.push(envolvente);
+
+    const nivel = contexto.createGain();
+    const v = Math.min(127, Math.max(1, variacion?.velocidad ?? velocidad)) / 127;
+    // Curva suave: los golpes flojos se oyen, pero hay recorrido
+    nivel.gain.value = v ** 1.6 * 10 ** (pad.volumen / 20);
+    const panorama = contexto.createStereoPanner();
+    panorama.pan.value = pad.pan;
+    envolvente.connect(nivel).connect(panorama);
+    nodos.push(nivel, panorama);
+    const destino = pad.bus === 'ninguno' ? ranuras.master.entrada : ranuras[pad.bus].entrada;
+    panorama.connect(destino);
+
+    const sostenida = pad.modo !== 'unaVez';
+    if (pad.modo === 'bucle') fuente.loop = true;
+    fuente.start(t);
+    if (pad.modo !== 'bucle') {
+      // Al llegar al final del sonido, la liberación termina justo con él
+      const fin = t + buffer.duration / fuente.playbackRate.value;
+      const liberacion = Math.min(adsr.liberacion, Math.max(0, fin - t - ataque));
+      if (!sostenida) {
+        g.setValueAtTime(adsr.sostenido, Math.max(t + ataque + decaimiento, fin - liberacion));
+        g.linearRampToValueAtTime(0, fin);
+      }
+      fuente.stop(fin + 0.01);
+    }
+
+    const voz: Voz = {
+      clave,
+      grupo: pad.grupo,
+      fuente,
+      envolvente,
+      nodos,
+      sostenida,
+      liberacion: Math.max(0.005, adsr.liberacion),
+      apagandose: false,
+      terminada: false,
+    };
+    fuente.onended = () => quitar(voz);
+    voces.push(voz);
+    avisar();
+  };
+
+  return {
+    configurar: (nueva, bpm) => {
+      configuracion = nueva;
+      for (const ranura of RANURAS_EFECTO) {
+        ranuras[ranura].configurar(nueva.efectos[ranura], nueva.volumenes[ranura], bpm);
+      }
+    },
+    ponerSonido: (clave, buffer) => {
+      if (buffer === null) sonidos.delete(clave);
+      else sonidos.set(clave, buffer);
+    },
+    tieneSonido: (clave) => sonidos.has(clave),
+    disparar,
+    soltar: (banco, indice, cuando) => {
+      const clave = clavePad(banco, indice);
+      const t = Math.max(contexto.currentTime, cuando ?? contexto.currentTime);
+      for (const voz of voces)
+        if (voz.clave === clave && voz.sostenida) apagar(voz, t, voz.liberacion);
+    },
+    estaSonando: (banco, indice) => {
+      const clave = clavePad(banco, indice);
+      return voces.some((voz) => voz.clave === clave && !voz.terminada && !voz.apagandose);
+    },
+    pararTodo: () => {
+      for (const voz of [...voces]) apagar(voz, contexto.currentTime, CORTE_RAPIDO);
+    },
+    ahora: () => contexto.currentTime,
+  };
+};
