@@ -5,9 +5,10 @@ import { formatearTiempo } from '@/lib/duracion';
 import {
   $estadoCarga,
   $proyecto,
+  arrancarSampler,
   audioPrincipal,
   cargarAudio,
-  iniciarDesdeHistorial,
+  nuevoProyecto,
 } from '@/stores/sampler';
 
 const ACEPTA = 'audio/*,.mp3,.wav,.m4a,.aac,.ogg,.opus,.flac,.aif,.aiff';
@@ -20,10 +21,9 @@ export const ZonaCarga = () => {
   const entrada = useRef<HTMLInputElement>(null);
   const audio = audioPrincipal(proyecto);
 
-  // "Abrir en el sampler" desde el historial llega como ?historial=<id>
+  // Vuelve al último proyecto, o abre el que llega del historial como ?historial=<id>
   useEffect(() => {
-    const idHistorial = new URLSearchParams(window.location.search).get('historial');
-    if (idHistorial !== null) iniciarDesdeHistorial(idHistorial);
+    void arrancarSampler();
   }, []);
 
   const recibir = (archivos: FileList | null): void => {
@@ -75,8 +75,16 @@ export const ZonaCarga = () => {
           {estado.tipo === 'cargando' && (
             <span className="text-xs text-texto-suave">{estado.texto}</span>
           )}
-          <button type="button" className={claseBoton} onClick={() => entrada.current?.click()}>
-            Cambiar audio
+          <span className="text-xs text-texto-suave" title="Se guarda solo en este navegador">
+            Guardado automático
+          </span>
+          <button
+            type="button"
+            className={claseBoton}
+            onClick={() => void nuevoProyecto()}
+            title="Este proyecto queda guardado en Mis proyectos"
+          >
+            Nuevo proyecto
           </button>
         </div>
         {estado.tipo === 'error' && (

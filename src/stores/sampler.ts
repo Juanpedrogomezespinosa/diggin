@@ -1,7 +1,7 @@
 import { strToU8, zipSync, type Zippable } from 'fflate';
 import { atom } from 'nanostores';
 import { generarSemilla, limitarSemilla } from '@/lib/aleatorio';
-import { leerHistorial } from '@/lib/almacenamiento';
+import { escribirJson, leerHistorial, leerJson } from '@/lib/almacenamiento';
 import {
   DURACION_MINIMA_CORTE,
   MAXIMO_CORTES,
@@ -24,7 +24,17 @@ import {
   reproducirTramo,
 } from '@/lib/audio/motor';
 import { ajustarARejilla, duracionResolucion, type ResolucionIman } from '@/lib/audio/rejilla';
+import {
+  eliminarProyecto,
+  guardarAudio,
+  guardarProyecto,
+  leerProyecto,
+  listarProyectos,
+  pedirPersistencia,
+  type ResumenProyecto,
+} from '@/lib/proyecto/almacen';
 import { descargarArchivo } from '@/lib/proyecto/archivo';
+import { validarProyecto } from '@/lib/proyecto/validar';
 import {
   BPM_SAMPLER_MAXIMO,
   BPM_SAMPLER_MINIMO,
@@ -42,6 +52,12 @@ import { mostrarMensaje } from '@/stores/interfaz';
 
 /** Proyecto abierto. null = ninguno todavía. */
 export const $proyecto = atom<Proyecto | null>(null);
+
+/** Id del proyecto abierto en el almacén del navegador. null = sin guardar todavía. */
+export const $idProyecto = atom<string | null>(null);
+
+/** Proyectos guardados en el navegador, del más reciente al más antiguo. */
+export const $proyectos = atom<readonly ResumenProyecto[]>([]);
 
 /** Archivos de audio originales (sin decodificar), por id de audio. */
 export const $archivos = atom<ReadonlyMap<string, Blob>>(new Map());
@@ -209,12 +225,13 @@ const reiniciarEdicion = (): void => {
 };
 
 /** Empieza un proyecto con el prompt de una entrada del historial, a la espera del audio. */
-export const iniciarDesdeHistorial = (idHistorial: string): boolean => {
+const iniciarDesdeHistorial = (idHistorial: string): boolean => {
   const entrada = leerHistorial().find((candidata) => candidata.id === idHistorial);
   if (entrada === undefined) {
     mostrarMensaje('No se ha encontrado esa entrada del historial');
     return false;
   }
+  $idProyecto.set(null);
   $proyecto.set(
     crearProyecto(resumenFiltros(entrada.filtros), {
       idHistorial,
@@ -227,6 +244,191 @@ export const iniciarDesdeHistorial = (idHistorial: string): boolean => {
   return true;
 };
 
+// --- Guardado automático en el navegador ---
+
+/** Último proyecto abierto, para volver a él al entrar o recargar. */
+const CLAVE_PROYECTO_ACTUAL = 'diggin:v2:sampler:actual';
+/** Espera tras el último cambio antes de guardar, para no escribir con cada flecha. */
+const ESPERA_GUARDADO_MS = 300;
+
+let guardadoPendiente: ReturnType<typeof setTimeout> | null = null;
+/** Cuenta los cambios y el último que IndexedDB confirmó: si difieren, hay algo sin guardar. */
+let versionCambios = 0;
+let versionGuardada = 0;
+let avisoErrorMostrado = false;
+
+export const refrescarProyectos = async (): Promise<void> => {
+  try {
+    $proyectos.set(await listarProyectos());
+  } catch {
+    $proyectos.set([]);
+  }
+};
+
+/** Guarda ya el proyecto abierto. Solo se guardan los proyectos que tienen audio. */
+const guardarAhora = async (): Promise<void> => {
+  if (guardadoPendiente !== null) clearTimeout(guardadoPendiente);
+  guardadoPendiente = null;
+  const id = $idProyecto.get();
+  const proyecto = $proyecto.get();
+  if (id === null || proyecto === null || proyecto.audios.length === 0) return;
+  const version = versionCambios;
+  try {
+    await guardarProyecto(id, proyecto);
+    versionGuardada = Math.max(versionGuardada, version);
+    avisoErrorMostrado = false;
+    await refrescarProyectos();
+  } catch {
+    // Se avisa una vez; si vuelve a funcionar, se avisará del siguiente fallo
+    if (!avisoErrorMostrado) {
+      mostrarMensaje(
+        'No se ha podido guardar el proyecto en el navegador. Revisa el espacio libre.',
+      );
+      avisoErrorMostrado = true;
+    }
+  }
+};
+
+const programarGuardado = (): void => {
+  versionCambios += 1;
+  if (guardadoPendiente !== null) clearTimeout(guardadoPendiente);
+  guardadoPendiente = setTimeout(() => void guardarAhora(), ESPERA_GUARDADO_MS);
+};
+
+/**
+ * Copia de emergencia al salir de la página. IndexedDB es asíncrono y el navegador puede
+ * cortar la escritura al recargar o cerrar; localStorage escribe al momento. El proyecto
+ * sin audio ocupa poco (el audio ya se guardó al cargarlo).
+ */
+const CLAVE_COPIA_SALIDA = 'diggin:v2:sampler:copia-salida';
+
+const guardarCopiaSalida = (): void => {
+  const id = $idProyecto.get();
+  const proyecto = $proyecto.get();
+  const sinGuardar = versionCambios !== versionGuardada;
+  if (!sinGuardar || id === null || proyecto === null || proyecto.audios.length === 0) return;
+  escribirJson(CLAVE_COPIA_SALIDA, { id, proyecto });
+};
+
+/** Si quedó una copia de emergencia más reciente que lo guardado, la pasa a IndexedDB. */
+const recuperarCopiaSalida = async (): Promise<void> => {
+  const copia = leerJson(CLAVE_COPIA_SALIDA);
+  escribirJson(CLAVE_COPIA_SALIDA, null);
+  if (typeof copia !== 'object' || copia === null) return;
+  const { id, proyecto } = copia as { id?: unknown; proyecto?: unknown };
+  if (typeof id !== 'string') return;
+  const validado = validarProyecto(proyecto);
+  const guardado = $proyectos.get().find((resumen) => resumen.id === id);
+  if (!validado.valido || guardado === undefined) return;
+  if (validado.proyecto.modificadoEn <= guardado.modificadoEn) return;
+  try {
+    await guardarProyecto(id, validado.proyecto);
+    await refrescarProyectos();
+  } catch {
+    // Si no se puede, queda lo último que se guardó en IndexedDB
+  }
+};
+
+if (typeof window !== 'undefined') {
+  $proyecto.listen(programarGuardado);
+  // Al cerrar o cambiar de página: copia al momento y, por si da tiempo, guardado normal
+  window.addEventListener('pagehide', () => {
+    guardarCopiaSalida();
+    void guardarAhora();
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'hidden') return;
+    guardarCopiaSalida();
+    void guardarAhora();
+  });
+}
+
+const recordarActual = (id: string | null): void => escribirJson(CLAVE_PROYECTO_ACTUAL, id);
+
+/** Abre un proyecto guardado: lee sus audios, los decodifica y lo deja listo. */
+export const abrirProyecto = async (id: string): Promise<boolean> => {
+  await guardarAhora();
+  detenerCorte();
+  $estadoCarga.set({ tipo: 'cargando', texto: 'Abriendo el proyecto…' });
+  try {
+    const guardado = await leerProyecto(id);
+    if (guardado === null) {
+      $estadoCarga.set({ tipo: 'inactivo' });
+      mostrarMensaje('No se ha podido abrir el proyecto: no existe o está dañado.');
+      return false;
+    }
+    for (const [idAudio, archivo] of guardado.archivos) await decodificarAudio(idAudio, archivo);
+    olvidarDecodificados(new Set(guardado.archivos.keys()));
+    $idProyecto.set(id);
+    $archivos.set(guardado.archivos);
+    $proyecto.set(guardado.proyecto);
+    reiniciarEdicion();
+    recordarActual(id);
+    $estadoCarga.set({ tipo: 'inactivo' });
+    if (guardado.avisos.length > 0) mostrarMensaje(guardado.avisos.join(' '));
+    return true;
+  } catch {
+    $estadoCarga.set({
+      tipo: 'error',
+      texto: 'No se ha podido abrir el proyecto guardado en el navegador.',
+    });
+    return false;
+  }
+};
+
+/** Cierra el proyecto abierto (queda guardado) y vuelve a la zona de carga. */
+export const nuevoProyecto = async (): Promise<void> => {
+  await guardarAhora();
+  detenerCorte();
+  $idProyecto.set(null);
+  $proyecto.set(null);
+  $archivos.set(new Map());
+  reiniciarEdicion();
+  recordarActual(null);
+  $estadoCarga.set({ tipo: 'inactivo' });
+};
+
+/** Borra para siempre un proyecto guardado. Si es el abierto, se cierra. */
+export const borrarProyecto = async (id: string): Promise<void> => {
+  if ($idProyecto.get() === id) {
+    if (guardadoPendiente !== null) clearTimeout(guardadoPendiente);
+    guardadoPendiente = null;
+    await nuevoProyecto();
+  }
+  try {
+    await eliminarProyecto(id);
+    mostrarMensaje('Proyecto eliminado');
+  } catch {
+    mostrarMensaje('No se ha podido eliminar el proyecto.');
+  }
+  await refrescarProyectos();
+};
+
+/**
+ * Arranque de la página. Con ?historial=<id> abre el proyecto de esa entrada (o prepara
+ * uno nuevo a la espera del audio); sin él, vuelve al último proyecto abierto.
+ */
+export const arrancarSampler = async (): Promise<void> => {
+  await refrescarProyectos();
+  await recuperarCopiaSalida();
+  const parametros = new URLSearchParams(window.location.search);
+  const idHistorial = parametros.get('historial');
+  if (idHistorial !== null) {
+    // Se quita de la URL para que al recargar se abra el proyecto y no uno vacío
+    window.history.replaceState(null, '', window.location.pathname);
+    const existente = $proyectos.get().find((resumen) => resumen.idHistorial === idHistorial);
+    if (existente !== undefined) {
+      if (await abrirProyecto(existente.id)) return;
+    }
+    iniciarDesdeHistorial(idHistorial);
+    return;
+  }
+  const actual = leerJson(CLAVE_PROYECTO_ACTUAL);
+  if (typeof actual === 'string' && $proyectos.get().some((resumen) => resumen.id === actual)) {
+    await abrirProyecto(actual);
+  }
+};
+
 const EXTENSIONES_AUDIO = /\.(mp3|wav|wave|m4a|mp4|aac|ogg|oga|opus|webm|flac|aif|aiff)$/i;
 
 export const esArchivoAudio = (archivo: File): boolean =>
@@ -235,9 +437,10 @@ export const esArchivoAudio = (archivo: File): boolean =>
 const nombreSinExtension = (nombre: string): string => nombre.replace(/\.[^.]+$/, '');
 
 /**
- * Carga un audio en el proyecto (o crea uno nuevo). En la fase 1 el proyecto tiene un
- * único audio: si ya había uno, se sustituye junto con sus cortes. Detecta el desfase de
- * inicio y, si el proyecto viene de un prompt, corta por secciones.
+ * Carga un audio. Si el proyecto abierto espera su audio (viene del historial), lo recibe;
+ * si no, se crea un proyecto nuevo y el anterior queda guardado. El audio se guarda en el
+ * navegador. Detecta el desfase de inicio y, si el proyecto viene de un prompt, corta por
+ * secciones.
  */
 export const cargarAudio = async (archivo: File): Promise<void> => {
   if (!esArchivoAudio(archivo)) {
@@ -272,7 +475,21 @@ export const cargarAudio = async (archivo: File): Promise<void> => {
     desfaseInicio,
   };
 
-  const base = $proyecto.get() ?? crearProyecto(nombreSinExtension(archivo.name));
+  // Un proyecto a la espera de audio (abierto desde el historial) lo recibe; si ya tenía
+  // audio, se empieza otro proyecto y el anterior queda guardado en la lista
+  await guardarAhora();
+  const actual = $proyecto.get();
+  const esperandoAudio = actual !== null && actual.audios.length === 0;
+  const base = esperandoAudio ? actual : crearProyecto(nombreSinExtension(archivo.name));
+  const idProyecto = crearId();
+  try {
+    await guardarAudio(id, archivo);
+    void pedirPersistencia();
+  } catch {
+    mostrarMensaje('No se ha podido guardar el audio en el navegador: si recargas, se perderá.');
+  }
+  $idProyecto.set(idProyecto);
+  recordarActual(idProyecto);
   $proyecto.set({ ...base, audios: [audio], cortes: [], modificadoEn: new Date().toISOString() });
   $archivos.set(new Map([[id, archivo]]));
   olvidarDecodificados(new Set([id]));

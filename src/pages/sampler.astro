@@ -4,6 +4,7 @@ import { Mensaje } from '@/componentes/Mensaje';
 import { ControlesRejilla } from '@/componentes/sampler/ControlesRejilla';
 import { FormaOnda } from '@/componentes/sampler/FormaOnda';
 import { ListaCortes } from '@/componentes/sampler/ListaCortes';
+import { ListaProyectos } from '@/componentes/sampler/ListaProyectos';
 import { ZonaCarga } from '@/componentes/sampler/ZonaCarga';
 ---
 
@@ -38,6 +39,7 @@ import { ZonaCarga } from '@/componentes/sampler/ZonaCarga';
         Cargando el sampler…
       </p>
     </ZonaCarga>
+    <ListaProyectos client:only="react" />
     <ControlesRejilla client:only="react" />
     <FormaOnda client:only="react" />
     <ListaCortes client:only="react" />

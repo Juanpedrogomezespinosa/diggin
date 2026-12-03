@@ -137,6 +137,17 @@ export const FormaOnda = () => {
     setZoom(valor);
   };
 
+  /** Para lo que suene y reproduce el audio completo desde el segundo 0. */
+  const reproducirDesdeInicio = (): void => {
+    const instancia = onda.current;
+    if (instancia === null || !listoRef.current) return;
+    detenerCorte();
+    detener();
+    instancia.setTime(0);
+    instancia.setScroll(0);
+    void instancia.play();
+  };
+
   const audio = audioPrincipal(proyecto);
   const archivo = audio === undefined ? undefined : archivos.get(audio.id);
 
@@ -507,6 +518,10 @@ export const FormaOnda = () => {
           void onda.current?.playPause();
           return;
         }
+        case 'Home':
+          evento.preventDefault();
+          reproducirDesdeInicio();
+          return;
         case 'Escape':
           detenerCorte();
           onda.current?.pause();
@@ -579,6 +594,15 @@ export const FormaOnda = () => {
           </button>
           <button
             type="button"
+            className={claseBoton}
+            disabled={!listo}
+            onClick={reproducirDesdeInicio}
+            title="Reproduce el audio completo desde el principio (tecla Inicio)"
+          >
+            ⏮ Desde el inicio
+          </button>
+          <button
+            type="button"
             aria-pressed={bucle}
             className={`${claseBoton} ${bucle ? '!border-acento !bg-acento/20 !text-acento-claro' : ''}`}
             onClick={alternarBucle}
@@ -623,7 +647,7 @@ export const FormaOnda = () => {
         <span>
           Clic: elegir corte · Doble clic o Enter: escucharlo · Arrastrar: nuevo corte · Rueda o
           RePág/AvPág: zoom · ← →: anterior o siguiente · L: bucle · Supr: borrar · ⌘/Ctrl+Z:
-          deshacer · Espacio: todo el audio
+          deshacer · Espacio: todo el audio · Inicio: desde el principio
         </span>
       </div>
     </section>
