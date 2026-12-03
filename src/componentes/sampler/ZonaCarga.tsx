@@ -3,20 +3,23 @@ import { useEffect, useRef, useState, type DragEvent } from 'react';
 import { claseBoton, clasePanel } from '@/componentes/ui/clases';
 import { formatearTiempo } from '@/lib/duracion';
 import {
+  $archivoDiggin,
   $estadoCarga,
   $proyecto,
+  abrirArchivo,
   arrancarSampler,
   audioPrincipal,
-  cargarAudio,
+  guardarDiggin,
   nuevoProyecto,
 } from '@/stores/sampler';
 
-const ACEPTA = 'audio/*,.mp3,.wav,.m4a,.aac,.ogg,.opus,.flac,.aif,.aiff';
+const ACEPTA = 'audio/*,.mp3,.wav,.m4a,.aac,.ogg,.opus,.flac,.aif,.aiff,.diggin';
 
 /** Zona para arrastrar o elegir el audio. Si ya hay uno, se reduce a una barra con sus datos. */
 export const ZonaCarga = () => {
   const proyecto = useStore($proyecto);
   const estado = useStore($estadoCarga);
+  const archivoDiggin = useStore($archivoDiggin);
   const [encima, setEncima] = useState(false);
   const entrada = useRef<HTMLInputElement>(null);
   const audio = audioPrincipal(proyecto);
@@ -26,9 +29,22 @@ export const ZonaCarga = () => {
     void arrancarSampler();
   }, []);
 
+  // ⌘S / Ctrl+S guarda el .diggin (también con el foco en un campo); con Mayús, en otro archivo
+  useEffect(() => {
+    const alPulsar = (evento: KeyboardEvent): void => {
+      if (!(evento.metaKey || evento.ctrlKey) || evento.key.toLowerCase() !== 's') return;
+      // Evita el "Guardar página como" del navegador
+      evento.preventDefault();
+      if (evento.repeat) return;
+      void guardarDiggin(evento.shiftKey);
+    };
+    window.addEventListener('keydown', alPulsar);
+    return () => window.removeEventListener('keydown', alPulsar);
+  }, []);
+
   const recibir = (archivos: FileList | null): void => {
     const archivo = archivos?.[0];
-    if (archivo !== undefined) void cargarAudio(archivo);
+    if (archivo !== undefined) void abrirArchivo(archivo);
   };
 
   const alSoltar = (evento: DragEvent<HTMLElement>): void => {
@@ -75,9 +91,22 @@ export const ZonaCarga = () => {
           {estado.tipo === 'cargando' && (
             <span className="text-xs text-texto-suave">{estado.texto}</span>
           )}
-          <span className="text-xs text-texto-suave" title="Se guarda solo en este navegador">
-            Guardado automático
+          <span
+            className="text-xs text-texto-suave"
+            title="Se guarda solo en este navegador. Para llevártelo a otro sitio, guárdalo como .diggin"
+          >
+            {archivoDiggin === null
+              ? 'Guardado automático'
+              : `Guardado automático · ${archivoDiggin}`}
           </span>
+          <button
+            type="button"
+            className={claseBoton}
+            onClick={() => void guardarDiggin()}
+            title="⌘S / Ctrl+S · Con Mayús: guardar en otro archivo"
+          >
+            Guardar .diggin
+          </button>
           <button
             type="button"
             className={claseBoton}
@@ -123,10 +152,10 @@ export const ZonaCarga = () => {
       >
         <p className="text-base font-medium">
           {origen === null
-            ? 'Arrastra aquí un audio'
+            ? 'Arrastra aquí un audio o un proyecto .diggin'
             : 'Arrastra aquí el audio que generó Gemini con este prompt'}
         </p>
-        <p className="text-xs text-texto-suave">MP3, WAV, M4A, OGG o FLAC</p>
+        <p className="text-xs text-texto-suave">MP3, WAV, M4A, OGG, FLAC o .diggin</p>
         <button type="button" className={claseBoton} onClick={() => entrada.current?.click()}>
           Elegir archivo
         </button>

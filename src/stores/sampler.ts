@@ -33,12 +33,21 @@ import {
   pedirPersistencia,
   type ResumenProyecto,
 } from '@/lib/proyecto/almacen';
-import { descargarArchivo } from '@/lib/proyecto/archivo';
+import {
+  descargarArchivo,
+  elegirArchivoGuardar,
+  esCancelacion,
+  escribirEnArchivo,
+  puedeElegirArchivo,
+} from '@/lib/proyecto/archivo';
+import { desempaquetarProyecto, empaquetarProyecto } from '@/lib/proyecto/empaquetar';
 import { validarProyecto } from '@/lib/proyecto/validar';
 import {
   BPM_SAMPLER_MAXIMO,
   BPM_SAMPLER_MINIMO,
   CARPETA_AUDIO,
+  EXTENSION_PROYECTO,
+  TIPO_MIME_PROYECTO,
   crearProyecto,
   extensionAudio,
   type AudioProyecto,
@@ -58,6 +67,9 @@ export const $idProyecto = atom<string | null>(null);
 
 /** Proyectos guardados en el navegador, del más reciente al más antiguo. */
 export const $proyectos = atom<readonly ResumenProyecto[]>([]);
+
+/** Nombre del .diggin en el que se guardó el proyecto abierto durante esta sesión. */
+export const $archivoDiggin = atom<string | null>(null);
 
 /** Archivos de audio originales (sin decodificar), por id de audio. */
 export const $archivos = atom<ReadonlyMap<string, Blob>>(new Map());
@@ -360,6 +372,7 @@ export const abrirProyecto = async (id: string): Promise<boolean> => {
     for (const [idAudio, archivo] of guardado.archivos) await decodificarAudio(idAudio, archivo);
     olvidarDecodificados(new Set(guardado.archivos.keys()));
     $idProyecto.set(id);
+    $archivoDiggin.set(manejadores.get(id)?.name ?? null);
     $archivos.set(guardado.archivos);
     $proyecto.set(guardado.proyecto);
     reiniciarEdicion();
@@ -381,6 +394,7 @@ export const nuevoProyecto = async (): Promise<void> => {
   await guardarAhora();
   detenerCorte();
   $idProyecto.set(null);
+  $archivoDiggin.set(null);
   $proyecto.set(null);
   $archivos.set(new Map());
   reiniciarEdicion();
@@ -489,6 +503,7 @@ export const cargarAudio = async (archivo: File): Promise<void> => {
     mostrarMensaje('No se ha podido guardar el audio en el navegador: si recargas, se perderá.');
   }
   $idProyecto.set(idProyecto);
+  $archivoDiggin.set(null);
   recordarActual(idProyecto);
   $proyecto.set({ ...base, audios: [audio], cortes: [], modificadoEn: new Date().toISOString() });
   $archivos.set(new Map([[id, archivo]]));
@@ -498,6 +513,148 @@ export const cargarAudio = async (archivo: File): Promise<void> => {
 
   if (base.diggin !== null) generarCortes({ tipo: 'secciones' }, false);
 };
+
+// --- Archivos .diggin ---
+
+/**
+ * Archivo elegido al guardar cada proyecto, para que ⌘S vuelva a escribir en él sin
+ * preguntar. Solo con el selector de Chrome y Edge, y solo mientras la página está abierta.
+ */
+const manejadores = new Map<string, FileSystemFileHandle>();
+
+/**
+ * Guarda el proyecto abierto como .diggin (un ZIP con proyecto.json y los audios).
+ * La primera vez pregunta dónde; después, ⌘S escribe en el mismo archivo. Con
+ * `comoNuevo` vuelve a preguntar. Sin selector (Safari, Firefox), se descarga.
+ */
+export const guardarDiggin = async (comoNuevo = false): Promise<void> => {
+  const id = $idProyecto.get();
+  const proyecto = $proyecto.get();
+  if (id === null || proyecto === null || proyecto.audios.length === 0) {
+    mostrarMensaje('Carga un audio antes de guardar el proyecto');
+    return;
+  }
+  const nombreSugerido = nombreArchivoSeguro(proyecto.nombre, EXTENSION_PROYECTO.slice(1));
+
+  // Con el selector, se pregunta antes de empaquetar: el navegador exige que la
+  // pregunta salga justo después de la pulsación del usuario
+  let manejador = comoNuevo ? undefined : manejadores.get(id);
+  if (manejador === undefined && puedeElegirArchivo()) {
+    try {
+      manejador = await elegirArchivoGuardar(
+        nombreSugerido,
+        "Proyecto de Diggin'",
+        TIPO_MIME_PROYECTO,
+        EXTENSION_PROYECTO,
+      );
+    } catch (error) {
+      if (!esCancelacion(error)) mostrarMensaje('No se ha podido elegir dónde guardar.');
+      return;
+    }
+  }
+
+  try {
+    const bytes = new Map<string, Uint8Array>();
+    for (const [idAudio, archivo] of $archivos.get()) {
+      bytes.set(idAudio, new Uint8Array(await archivo.arrayBuffer()));
+    }
+    const zip = empaquetarProyecto(proyecto, bytes);
+    const datos = new Blob([zip as Uint8Array<ArrayBuffer>], { type: TIPO_MIME_PROYECTO });
+    if (manejador === undefined) {
+      descargarArchivo(datos, nombreSugerido);
+      mostrarMensaje(`Descargado "${nombreSugerido}"`);
+      return;
+    }
+    await escribirEnArchivo(manejador, datos);
+    manejadores.set(id, manejador);
+    $archivoDiggin.set(manejador.name);
+    mostrarMensaje(`Guardado en "${manejador.name}"`);
+  } catch {
+    mostrarMensaje('No se ha podido guardar el archivo .diggin.');
+  }
+};
+
+export const esArchivoDiggin = (archivo: File): boolean =>
+  archivo.name.toLowerCase().endsWith(EXTENSION_PROYECTO);
+
+/**
+ * Abre un .diggin como proyecto nuevo de la lista. Los audios reciben ids nuevos: así,
+ * abrir dos veces el mismo archivo da dos proyectos que no comparten audio, y eliminar
+ * uno no rompe el otro.
+ */
+export const abrirDiggin = async (archivo: File): Promise<void> => {
+  await guardarAhora();
+  detenerCorte();
+  $estadoCarga.set({ tipo: 'cargando', texto: `Abriendo "${archivo.name}"…` });
+  const resultado = desempaquetarProyecto(new Uint8Array(await archivo.arrayBuffer()));
+  if (!resultado.valido) {
+    $estadoCarga.set({ tipo: 'error', texto: resultado.error });
+    return;
+  }
+  if (resultado.proyecto.audios.length === 0) {
+    $estadoCarga.set({ tipo: 'error', texto: 'El proyecto no tiene ningún audio que abrir.' });
+    return;
+  }
+
+  const idsNuevos = new Map(resultado.proyecto.audios.map((audio) => [audio.id, crearId()]));
+  const nuevoIdDe = (idViejo: string): string => idsNuevos.get(idViejo) ?? idViejo;
+  const proyecto: Proyecto = {
+    ...resultado.proyecto,
+    // Recién abierto: sale el primero en Mis proyectos
+    modificadoEn: new Date().toISOString(),
+    audios: resultado.proyecto.audios.map((audio) => {
+      const id = nuevoIdDe(audio.id);
+      return {
+        ...audio,
+        id,
+        archivo: `${CARPETA_AUDIO}${id}.${extensionAudio(audio.tipo, audio.nombreOriginal)}`,
+      };
+    }),
+    cortes: resultado.proyecto.cortes.map((corte) => ({ ...corte, audio: nuevoIdDe(corte.audio) })),
+  };
+
+  const archivos = new Map<string, Blob>();
+  try {
+    for (const audio of resultado.proyecto.audios) {
+      const datos = resultado.archivos.get(audio.id);
+      if (datos === undefined) continue;
+      const id = nuevoIdDe(audio.id);
+      const blob = new Blob([datos as Uint8Array<ArrayBuffer>], { type: audio.tipo });
+      await decodificarAudio(id, blob);
+      archivos.set(id, blob);
+    }
+  } catch {
+    $estadoCarga.set({
+      tipo: 'error',
+      texto: 'El navegador no ha podido decodificar el audio del proyecto.',
+    });
+    return;
+  }
+
+  try {
+    for (const [id, blob] of archivos) await guardarAudio(id, blob);
+    void pedirPersistencia();
+  } catch {
+    mostrarMensaje('No se ha podido guardar el proyecto en el navegador: si recargas, se perderá.');
+  }
+
+  const idProyecto = crearId();
+  olvidarDecodificados(new Set(archivos.keys()));
+  $idProyecto.set(idProyecto);
+  $archivoDiggin.set(null);
+  recordarActual(idProyecto);
+  $archivos.set(archivos);
+  $proyecto.set(proyecto);
+  reiniciarEdicion();
+  $estadoCarga.set({ tipo: 'inactivo' });
+  mostrarMensaje(
+    resultado.avisos.length > 0 ? resultado.avisos.join(' ') : `Abierto "${archivo.name}"`,
+  );
+};
+
+/** Abre lo que se suelte o elija: un proyecto .diggin o un audio. */
+export const abrirArchivo = (archivo: File): Promise<void> =>
+  esArchivoDiggin(archivo) ? abrirDiggin(archivo) : cargarAudio(archivo);
 
 // --- Tempo, desfase e imán ---
 
