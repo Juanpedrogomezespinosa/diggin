@@ -18,9 +18,12 @@ import {
   $proyecto,
   $ultimaSemilla,
   alternarIman,
+  analizarRitmo,
   audioPrincipal,
   cambiarBpm,
   cambiarDesfase,
+  cambiarModoRejilla,
+  escalarTempo,
   cambiarResolucionIman,
   deshacer,
   generarCortes,
@@ -101,6 +104,7 @@ export const ControlesRejilla = () => {
 
   const { bpm } = proyecto.tempo;
   const bpmPrompt = proyecto.diggin?.filtros.bpm ?? null;
+  const sigueMusica = audio.rejilla === 'musica' && audio.pulsos !== null;
 
   const detectar = (): void => {
     const buffer = obtenerDecodificado(audio.id);
@@ -116,31 +120,76 @@ export const ControlesRejilla = () => {
     <section aria-label="Rejilla y cortes" className={`${clasePanel} !space-y-3`}>
       <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
         <div className="flex flex-wrap items-center gap-2">
-          <CampoNumero
-            etiqueta="Tempo"
-            valor={bpm}
-            decimales={2}
-            paso={0.1}
-            sufijo="BPM"
-            alCambiar={cambiarBpm}
-          />
+          <span className="text-sm text-texto-suave">Rejilla</span>
+          <div role="group" aria-label="Tipo de rejilla" className="flex">
+            {(
+              [
+                [
+                  'musica',
+                  'Sigue la música',
+                  'Las líneas caen en los pulsos reales, aunque el tempo varíe',
+                ],
+                ['fija', 'Fija', 'Un tempo constante: para audios hechos con metrónomo'],
+              ] as const
+            ).map(([valor, texto, ayuda], indice) => (
+              <button
+                key={valor}
+                type="button"
+                aria-pressed={audio.rejilla === valor}
+                title={ayuda}
+                onClick={() => void cambiarModoRejilla(valor)}
+                className={`${claseBoton} ${indice === 0 ? '!rounded-r-none' : '!rounded-l-none -ml-px'} ${
+                  audio.rejilla === valor ? '!border-acento !bg-acento/20' : ''
+                }`}
+              >
+                {texto}
+              </button>
+            ))}
+          </div>
+          {sigueMusica && (
+            <button
+              type="button"
+              className={claseBoton}
+              onClick={() => void analizarRitmo()}
+              title="Vuelve a buscar los pulsos y pone el compás 1 en el primer golpe"
+            >
+              Volver a detectar
+            </button>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {sigueMusica ? (
+            <span className="text-sm text-texto-suave" title="Media de los pulsos detectados">
+              Tempo medio <span className="font-mono text-texto">≈ {bpm.toFixed(1)}</span> BPM
+            </span>
+          ) : (
+            <CampoNumero
+              etiqueta="Tempo"
+              valor={bpm}
+              decimales={2}
+              paso={0.1}
+              sufijo="BPM"
+              alCambiar={cambiarBpm}
+            />
+          )}
           <button
             type="button"
             className={claseBoton}
-            onClick={() => cambiarBpm(bpm / 2)}
-            title="Gemini ha tocado a medio tempo"
+            onClick={() => escalarTempo(0.5)}
+            title="La rejilla va al doble de lo que suena: la mitad de líneas"
           >
             ÷2
           </button>
           <button
             type="button"
             className={claseBoton}
-            onClick={() => cambiarBpm(bpm * 2)}
-            title="Gemini ha tocado a doble tempo"
+            onClick={() => escalarTempo(2)}
+            title="La rejilla va a la mitad de lo que suena: el doble de líneas"
           >
             ×2
           </button>
-          {bpmPrompt !== null && bpmPrompt !== bpm && (
+          {!sigueMusica && bpmPrompt !== null && bpmPrompt !== bpm && (
             <button type="button" className={claseBoton} onClick={() => cambiarBpm(bpmPrompt)}>
               Volver a {bpmPrompt}
             </button>
@@ -152,18 +201,20 @@ export const ControlesRejilla = () => {
             etiqueta="Inicio del compás 1"
             valor={audio.desfaseInicio * 1000}
             decimales={0}
-            paso={5}
+            paso={sigueMusica ? 60000 / bpm : 5}
             sufijo="ms"
             alCambiar={(milisegundos) => cambiarDesfase(milisegundos / 1000)}
           />
-          <button
-            type="button"
-            className={claseBoton}
-            onClick={detectar}
-            title="Busca el primer sonido del audio"
-          >
-            Detectar
-          </button>
+          {!sigueMusica && (
+            <button
+              type="button"
+              className={claseBoton}
+              onClick={detectar}
+              title="Busca el primer sonido del audio"
+            >
+              Detectar
+            </button>
+          )}
         </div>
       </div>
 

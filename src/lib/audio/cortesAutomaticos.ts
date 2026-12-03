@@ -1,8 +1,8 @@
 import { crearAleatorio, elegir, enteroEntre } from '@/lib/aleatorio';
 import { construirPrompt } from '@/lib/construirPrompt';
 import type { MuestrasAudio } from '@/lib/audio/exportarWav';
-import { duracionCompas, inicioCompas } from '@/lib/audio/rejilla';
-import type { Corte, Tempo } from '@/lib/proyecto/formato';
+import type { Rejilla } from '@/lib/audio/rejilla';
+import type { Corte } from '@/lib/proyecto/formato';
 import type { Filtros, TipoSeccion } from '@/tipos/filtros';
 
 /** Sección del prompt medida en compases, que es lo que de verdad toca Gemini. */
@@ -47,14 +47,14 @@ export const CANTIDADES_SORPRESA = [16, 32, 64] as const;
 export type CantidadSorpresa = (typeof CANTIDADES_SORPRESA)[number];
 
 /** Duración de una división, en pulsos. */
-export const pulsosDivision = (division: Division, tempo: Tempo): number => {
+export const pulsosDivision = (division: Division, pulsosPorCompas: number): number => {
   switch (division) {
     case 'compas4':
-      return 4 * tempo.pulsosPorCompas;
+      return 4 * pulsosPorCompas;
     case 'compas2':
-      return 2 * tempo.pulsosPorCompas;
+      return 2 * pulsosPorCompas;
     case 'compas':
-      return tempo.pulsosPorCompas;
+      return pulsosPorCompas;
     case 'pulso':
       return 1;
     case 'corchea':
@@ -63,8 +63,6 @@ export const pulsosDivision = (division: Division, tempo: Tempo): number => {
       return 0.25;
   }
 };
-
-const segundosPulsos = (pulsos: number, tempo: Tempo): number => (pulsos * 60) / tempo.bpm;
 
 /** Las secciones que se quedan en menos de esto al final del audio no se convierten en corte. */
 const DURACION_MINIMA_SECCION = 0.25;
@@ -110,8 +108,8 @@ const esLimpia = (seccion: SeccionCompases): boolean => seccion.instrumentos.len
 type Parametros = {
   /** null si el audio no viene de un prompt: entonces solo se puede cortar por la rejilla. */
   secciones: readonly SeccionCompases[] | null;
-  tempo: Tempo;
-  desfaseInicio: number;
+  /** Dónde cae cada pulso: de tempo fijo o siguiendo la música. */
+  rejilla: Rejilla;
   duracionAudio: number;
   idAudio: string;
   /** Genera los ids de los cortes; se inyecta para que la función siga siendo pura. */
@@ -144,10 +142,10 @@ const tramoLimpio = (
   limpios: readonly boolean[],
   pulsoInicio: number,
   pulsoFin: number,
-  tempo: Tempo,
+  pulsosPorCompas: number,
 ): boolean => {
-  const primero = Math.floor(pulsoInicio / tempo.pulsosPorCompas + 1e-9);
-  const ultimo = Math.ceil(pulsoFin / tempo.pulsosPorCompas - 1e-9) - 1;
+  const primero = Math.floor(pulsoInicio / pulsosPorCompas + 1e-9);
+  const ultimo = Math.ceil(pulsoFin / pulsosPorCompas - 1e-9) - 1;
   if (primero < 0 || ultimo < primero) return false;
   for (let compas = primero; compas <= ultimo; compas += 1) {
     if (limpios[compas] !== true) return false;
@@ -159,9 +157,9 @@ const tramoLimpio = (
  * Posición musical de un pulso (desde 0), al estilo de los DAW: compás.pulso.subdivisión.
  * La subdivisión solo aparece si hace falta (corcheas y semicorcheas).
  */
-const posicion = (pulso: number, division: Division, tempo: Tempo): string => {
-  const compas = Math.floor(pulso / tempo.pulsosPorCompas + 1e-9) + 1;
-  const enCompas = pulso - (compas - 1) * tempo.pulsosPorCompas;
+const posicion = (pulso: number, division: Division, pulsosPorCompas: number): string => {
+  const compas = Math.floor(pulso / pulsosPorCompas + 1e-9) + 1;
+  const enCompas = pulso - (compas - 1) * pulsosPorCompas;
   const numeroPulso = Math.floor(enCompas + 1e-9) + 1;
   const fraccion = enCompas - (numeroPulso - 1);
   if (division === 'corchea') return `${compas}.${numeroPulso}.${Math.round(fraccion * 2) + 1}`;
@@ -169,9 +167,9 @@ const posicion = (pulso: number, division: Division, tempo: Tempo): string => {
   return `${compas}.${numeroPulso}`;
 };
 
-const nombreRejilla = (pulso: number, division: Division, tempo: Tempo): string => {
-  const compas = Math.floor(pulso / tempo.pulsosPorCompas + 1e-9) + 1;
-  const compases = pulsosDivision(division, tempo) / tempo.pulsosPorCompas;
+const nombreRejilla = (pulso: number, division: Division, pulsosPorCompas: number): string => {
+  const compas = Math.floor(pulso / pulsosPorCompas + 1e-9) + 1;
+  const compases = pulsosDivision(division, pulsosPorCompas) / pulsosPorCompas;
   switch (division) {
     case 'compas4':
     case 'compas2':
@@ -179,30 +177,31 @@ const nombreRejilla = (pulso: number, division: Division, tempo: Tempo): string 
     case 'compas':
       return `Compás ${compas}`;
     default:
-      return posicion(pulso, division, tempo);
+      return posicion(pulso, division, pulsosPorCompas);
   }
 };
 
 /**
- * Un corte por sección del prompt, en compases exactos según el tempo del sampler.
+ * Un corte por sección del prompt, en compases exactos según la rejilla del sampler.
  * Si el audio sigue después de la estructura, se añade un corte con el resto.
  */
 export const cortesPorSecciones = ({
   secciones,
-  tempo,
-  desfaseInicio,
+  rejilla,
   duracionAudio,
   idAudio,
   crearId,
 }: Parametros): Corte[] => {
   if (secciones === null || secciones.length === 0) return [];
+  const { pulsosPorCompas } = rejilla;
+  const inicioCompas = (compas: number): number => rejilla.tiempo(compas * pulsosPorCompas);
   const cortes: Corte[] = [];
   let compasActual = 0;
   secciones.forEach((seccion, indice) => {
     const intervalo = recortar(
       {
-        inicio: inicioCompas(compasActual, tempo, desfaseInicio),
-        fin: inicioCompas(compasActual + seccion.compases, tempo, desfaseInicio),
+        inicio: inicioCompas(compasActual),
+        fin: inicioCompas(compasActual + seccion.compases),
       },
       duracionAudio,
       DURACION_MINIMA_SECCION,
@@ -219,9 +218,9 @@ export const cortesPorSecciones = ({
     });
   });
 
-  const finEstructura = inicioCompas(compasActual, tempo, desfaseInicio);
+  const finEstructura = inicioCompas(compasActual);
   // Solo merece la pena si queda al menos un compás de audio
-  if (duracionAudio - finEstructura >= duracionCompas(tempo)) {
+  if (duracionAudio - finEstructura >= inicioCompas(compasActual + 1) - finEstructura) {
     cortes.push({
       id: crearId(),
       audio: idAudio,
@@ -238,12 +237,11 @@ export const cortesPorSecciones = ({
 /** Cuántos cortes saldrían al cortar todo el audio con una división, sin generarlos. */
 export const contarCortesRejilla = (
   division: Division,
-  tempo: Tempo,
-  desfaseInicio: number,
+  rejilla: Rejilla,
   duracionAudio: number,
 ): number => {
-  const paso = segundosPulsos(pulsosDivision(division, tempo), tempo);
-  return paso > 0 ? Math.max(0, Math.ceil((duracionAudio - desfaseInicio) / paso)) : 0;
+  const paso = pulsosDivision(division, rejilla.pulsosPorCompas);
+  return paso > 0 ? Math.max(0, Math.ceil(rejilla.pulso(duracionAudio) / paso - 1e-9)) : 0;
 };
 
 /**
@@ -251,58 +249,58 @@ export const contarCortesRejilla = (
  * Si hay secciones del prompt, los cortes dentro de un tramo limpio se marcan como limpios.
  */
 export const cortesPorRejilla = (parametros: Parametros, division: Division): Corte[] => {
-  const { secciones, tempo, desfaseInicio, duracionAudio, idAudio, crearId } = parametros;
+  const { secciones, rejilla, duracionAudio, idAudio, crearId } = parametros;
+  const { pulsosPorCompas } = rejilla;
   const limpios = compasesLimpios(secciones);
-  const pulsosPaso = pulsosDivision(division, tempo);
-  // Un resto al final de menos de media división no merece un corte propio
-  const minimo = Math.max(DURACION_MINIMA_CORTE, segundosPulsos(pulsosPaso, tempo) / 2);
+  const pulsosPaso = pulsosDivision(division, pulsosPorCompas);
 
   const cortes: Corte[] = [];
   for (let indice = 0; ; indice += 1) {
     const pulsoInicio = indice * pulsosPaso;
-    const inicio = desfaseInicio + segundosPulsos(pulsoInicio, tempo);
+    const inicio = rejilla.tiempo(pulsoInicio);
     if (inicio >= duracionAudio || cortes.length >= MAXIMO_CORTES) break;
-    const intervalo = recortar(
-      { inicio, fin: desfaseInicio + segundosPulsos(pulsoInicio + pulsosPaso, tempo) },
-      duracionAudio,
-      minimo,
-    );
+    const fin = rejilla.tiempo(pulsoInicio + pulsosPaso);
+    // Un resto al final de menos de media división no merece un corte propio
+    const minimo = Math.max(DURACION_MINIMA_CORTE, (fin - inicio) / 2);
+    const intervalo = recortar({ inicio, fin }, duracionAudio, minimo);
     if (intervalo === null) continue;
     cortes.push({
       id: crearId(),
       audio: idAudio,
-      nombre: nombreRejilla(pulsoInicio, division, tempo),
+      nombre: nombreRejilla(pulsoInicio, division, pulsosPorCompas),
       ...intervalo,
       origen: 'rejilla',
-      limpio: tramoLimpio(limpios, pulsoInicio, pulsoInicio + pulsosPaso, tempo),
+      limpio: tramoLimpio(limpios, pulsoInicio, pulsoInicio + pulsosPaso, pulsosPorCompas),
     });
   }
   return cortes;
 };
 
 /**
- * Divide un corte en trozos de una división, empezando por su inicio.
- * Si el corte no cabe en un número exacto de trozos, el último es más corto.
+ * Divide un corte en trozos de una división, empezando por su inicio y siguiendo la
+ * rejilla (si el tempo varía, los trozos también). Si el corte no cabe en un número
+ * exacto de trozos, el último es más corto.
  */
 export const trocearCorte = (
   corte: Corte,
   division: Division,
-  tempo: Tempo,
+  rejilla: Rejilla,
   crearId: () => string,
 ): Corte[] => {
-  const paso = segundosPulsos(pulsosDivision(division, tempo), tempo);
-  if (!(paso > 0)) return [corte];
+  const paso = pulsosDivision(division, rejilla.pulsosPorCompas);
+  const pulsoInicial = rejilla.pulso(corte.inicio);
   const trozos: Corte[] = [];
-  for (let inicio = corte.inicio; inicio < corte.fin - DURACION_MINIMA_CORTE; inicio += paso) {
+  for (let numero = 0; ; numero += 1) {
+    const inicio = numero === 0 ? corte.inicio : rejilla.tiempo(pulsoInicial + numero * paso);
+    if (inicio >= corte.fin - DURACION_MINIMA_CORTE || trozos.length >= MAXIMO_CORTES) break;
     trozos.push({
       ...corte,
       id: crearId(),
       nombre: `${corte.nombre} · ${trozos.length + 1}`,
       inicio,
-      fin: Math.min(corte.fin, inicio + paso),
+      fin: Math.min(corte.fin, rejilla.tiempo(pulsoInicial + (numero + 1) * paso)),
       origen: 'troceo',
     });
-    if (trozos.length >= MAXIMO_CORTES) break;
   }
   return trozos.length > 0 ? trozos : [corte];
 };
@@ -321,12 +319,12 @@ const INTENTOS_SIN_SOLAPE = 40;
  * de 1/16 a 2 compases. Se intenta que no se solapen; si el audio no da para tantos, se solapan.
  */
 export const cortesSorpresa = (parametros: ParametrosSorpresa): Corte[] => {
-  const { secciones, tempo, desfaseInicio, duracionAudio, idAudio, crearId } = parametros;
+  const { secciones, rejilla, duracionAudio, idAudio, crearId } = parametros;
+  const { pulsosPorCompas } = rejilla;
   const azar = crearAleatorio(parametros.semilla);
   const limpios = compasesLimpios(secciones);
-  const pulsosDisponibles =
-    Math.floor(((duracionAudio - desfaseInicio) * tempo.bpm) / 60 / 0.25 + 1e-9) * 0.25;
-  const duraciones = [0.25, 0.5, 1, 2, tempo.pulsosPorCompas, 2 * tempo.pulsosPorCompas].filter(
+  const pulsosDisponibles = Math.floor(rejilla.pulso(duracionAudio) / 0.25 + 1e-9) * 0.25;
+  const duraciones = [0.25, 0.5, 1, 2, pulsosPorCompas, 2 * pulsosPorCompas].filter(
     (pulsos) => pulsos <= pulsosDisponibles,
   );
   if (duraciones.length === 0) return [];
@@ -355,11 +353,11 @@ export const cortesSorpresa = (parametros: ParametrosSorpresa): Corte[] => {
     .map((tramo, indice) => ({
       id: crearId(),
       audio: idAudio,
-      nombre: `Sorpresa ${indice + 1} · ${posicion(tramo.inicio, 'semicorchea', tempo)}`,
-      inicio: desfaseInicio + segundosPulsos(tramo.inicio, tempo),
-      fin: Math.min(duracionAudio, desfaseInicio + segundosPulsos(tramo.fin, tempo)),
+      nombre: `Sorpresa ${indice + 1} · ${posicion(tramo.inicio, 'semicorchea', pulsosPorCompas)}`,
+      inicio: rejilla.tiempo(tramo.inicio),
+      fin: Math.min(duracionAudio, rejilla.tiempo(tramo.fin)),
       origen: 'sorpresa',
-      limpio: tramoLimpio(limpios, tramo.inicio, tramo.fin, tempo),
+      limpio: tramoLimpio(limpios, tramo.inicio, tramo.fin, pulsosPorCompas),
     }));
 };
 

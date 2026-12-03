@@ -1,10 +1,10 @@
 import { useStore } from '@nanostores/react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import WaveSurfer from 'wavesurfer.js';
 import RegionsPlugin from 'wavesurfer.js/plugins/regions';
 import { claseBoton, clasePanel } from '@/componentes/ui/clases';
 import { detener, obtenerDecodificado, posicionReproduccion } from '@/lib/audio/motor';
-import { duracionCompas, lineasRejilla } from '@/lib/audio/rejilla';
+import { compasEn, duracionCompasMedia, lineasRejilla, pulsoMasCercano } from '@/lib/audio/rejilla';
 import type { Corte } from '@/lib/proyecto/formato';
 import {
   $archivos,
@@ -15,12 +15,15 @@ import {
   alternarBucle,
   alternarIman,
   anadirCorte,
+  cambiarDesfase,
   audioPrincipal,
   borrarCorte,
   deshacer,
   detenerCorte,
   escucharCorte,
   moverCorte,
+  moverPulso,
+  rejillaDe,
   seleccionarCorte,
 } from '@/stores/sampler';
 
@@ -43,11 +46,22 @@ const COLORES = {
   bordeCorte: 'rgba(239, 236, 230, 0.55)',
   nuevo: 'rgba(227, 184, 102, 0.35)',
   bordeSeleccion: '#d97736',
+  marcaInicio: '#d97736',
+};
+
+/** Atributo que identifica la marca del compás 1 dentro del shadow DOM de wavesurfer. */
+const ATRIBUTO_MARCA = 'data-marca-inicio';
+
+const formatearDesplazamiento = (segundos: number): string => {
+  const ms = Math.round(segundos * 1000);
+  return `${ms > 0 ? '+' : ''}${ms} ms`;
 };
 
 const ALTURA_ONDA = 160;
 /** Píxeles que hay que arrastrar para que empiece a dibujarse un corte (menos es un clic). */
 const UMBRAL_ARRASTRE = 5;
+/** Distancia en píxeles a la que Alt + arrastrar agarra una línea de pulso. */
+const DISTANCIA_AGARRE_PULSO = 12;
 /** Zoom máximo en píxeles por segundo: a 90 BPM, una semicorchea mide unos 170 px. */
 const ZOOM_MAXIMO = 1000;
 /** Cuánto amplía o reduce cada pulsación de RePág / AvPág. */
@@ -103,6 +117,7 @@ export const FormaOnda = () => {
   const onda = useRef<WaveSurfer | null>(null);
   const regiones = useRef<Regiones | null>(null);
   const capaRejilla = useRef<HTMLDivElement | null>(null);
+  const marcaInicio = useRef<HTMLDivElement | null>(null);
   const [listo, setListo] = useState(false);
   // Copia de "listo" para los manejadores creados una sola vez
   const listoRef = useRef(false);
@@ -198,6 +213,8 @@ export const FormaOnda = () => {
     // contiguos no quedaría ningún hueco libre donde arrastrar.
     const anfitrion = contenedor.current;
     let arrastre: { x0: number; t0: number; previa: HTMLDivElement | null } | null = null;
+    // Arrastre de la marca del compás 1: mueve la rejilla y, al soltar, todos los cortes
+    let arrastreMarca: { x0: number; t0: number; desfase0: number; movido: boolean } | null = null;
     let ignorarClicHasta = 0;
 
     const tiempoEn = (clientX: number): number => {
@@ -219,11 +236,99 @@ export const FormaOnda = () => {
           )
       );
     };
+    const sobreMarca = (evento: PointerEvent): boolean =>
+      evento
+        .composedPath()
+        .some((nodo) => nodo instanceof HTMLElement && nodo.hasAttribute(ATRIBUTO_MARCA));
+    const desfaseActual = (): number => audioPrincipal($proyecto.get())?.desfaseInicio ?? 0;
+    /** Pulsos detectados, si la rejilla sigue la música. */
+    const pulsosMusica = (): readonly number[] | null => {
+      const audio = audioPrincipal($proyecto.get());
+      return audio?.rejilla === 'musica' ? audio.pulsos : null;
+    };
+    const pixelesPorSegundo = (): number =>
+      instancia.getWrapper().clientWidth / Math.max(instancia.getDuration(), 0.001);
+    // Alt + arrastrar cerca de una línea de pulso: corregir ese pulso
+    let arrastrePulso: { indice: number; linea: HTMLDivElement } | null = null;
+
     const alPulsarPuntero = (evento: PointerEvent): void => {
-      if (evento.button !== 0 || !listoRef.current || sobreCorteElegido(evento)) return;
+      if (evento.button !== 0 || !listoRef.current) return;
+      const pulsos = pulsosMusica();
+      if (evento.altKey && pulsos !== null && pulsos.length > 0) {
+        const tiempo = tiempoEn(evento.clientX);
+        const indice = pulsoMasCercano(pulsos, tiempo);
+        const distancia = Math.abs((pulsos[indice] ?? 0) - tiempo) * pixelesPorSegundo();
+        if (distancia <= DISTANCIA_AGARRE_PULSO) {
+          evento.stopPropagation();
+          evento.preventDefault();
+          const linea = document.createElement('div');
+          Object.assign(linea.style, {
+            position: 'absolute',
+            top: '0',
+            bottom: '0',
+            width: '2px',
+            marginLeft: '-1px',
+            left: `${((pulsos[indice] ?? 0) / instancia.getDuration()) * 100}%`,
+            background: COLORES.marcaInicio,
+            pointerEvents: 'none',
+            zIndex: '8',
+          });
+          instancia.getWrapper().append(linea);
+          arrastrePulso = { indice, linea };
+          return;
+        }
+      }
+      if (sobreMarca(evento)) {
+        // Que no llegue a wavesurfer: ni busca, ni mueve cortes
+        evento.stopPropagation();
+        evento.preventDefault();
+        arrastreMarca = {
+          x0: evento.clientX,
+          t0: tiempoEn(evento.clientX),
+          desfase0: desfaseActual(),
+          movido: false,
+        };
+        return;
+      }
+      if (sobreCorteElegido(evento)) return;
       arrastre = { x0: evento.clientX, t0: tiempoEn(evento.clientX), previa: null };
     };
     const alMoverPuntero = (evento: PointerEvent): void => {
+      if (arrastrePulso !== null) {
+        evento.preventDefault();
+        arrastrePulso.linea.style.left = `${(tiempoEn(evento.clientX) / instancia.getDuration()) * 100}%`;
+        return;
+      }
+      if (arrastreMarca !== null) {
+        if (!arrastreMarca.movido && Math.abs(evento.clientX - arrastreMarca.x0) < 2) return;
+        arrastreMarca.movido = true;
+        evento.preventDefault();
+        const duracionTotal = instancia.getDuration();
+        const libre = Math.min(
+          duracionTotal,
+          Math.max(0, arrastreMarca.desfase0 + tiempoEn(evento.clientX) - arrastreMarca.t0),
+        );
+        // Con la rejilla que sigue la música, la marca salta de pulso en pulso
+        const pulsos = pulsosMusica();
+        const nuevo =
+          pulsos !== null && pulsos.length > 0
+            ? (pulsos[pulsoMasCercano(pulsos, libre)] ?? libre)
+            : libre;
+        const marca = marcaInicio.current;
+        if (marca !== null) {
+          marca.style.left = `${(nuevo / duracionTotal) * 100}%`;
+          const pestana = marca.lastElementChild;
+          if (pestana instanceof HTMLElement) {
+            pestana.textContent = `1 · ${formatearDesplazamiento(nuevo - arrastreMarca.desfase0)}`;
+          }
+        }
+        // La rejilla fija se mueve con la marca para ver si cuadra antes de soltar
+        const px = pixelesPorSegundo();
+        if (capaRejilla.current !== null && pulsos === null) {
+          capaRejilla.current.style.transform = `translateX(${(nuevo - arrastreMarca.desfase0) * px}px)`;
+        }
+        return;
+      }
       if (arrastre === null) return;
       if (arrastre.previa === null) {
         if (Math.abs(evento.clientX - arrastre.x0) < UMBRAL_ARRASTRE) return;
@@ -246,6 +351,22 @@ export const FormaOnda = () => {
       arrastre.previa.style.width = `${(Math.abs(t1 - arrastre.t0) / duracionTotal) * 100}%`;
     };
     const alSoltarPuntero = (evento: PointerEvent): void => {
+      if (arrastrePulso !== null) {
+        const { indice, linea } = arrastrePulso;
+        arrastrePulso = null;
+        linea.remove();
+        ignorarClicHasta = Date.now() + 300;
+        moverPulso(indice, tiempoEn(evento.clientX));
+        return;
+      }
+      if (arrastreMarca !== null) {
+        const { desfase0, t0, movido } = arrastreMarca;
+        arrastreMarca = null;
+        ignorarClicHasta = Date.now() + 300;
+        if (capaRejilla.current !== null) capaRejilla.current.style.transform = '';
+        if (movido) cambiarDesfase(desfase0 + tiempoEn(evento.clientX) - t0);
+        return;
+      }
       if (arrastre === null) return;
       const { t0, previa } = arrastre;
       arrastre = null;
@@ -337,9 +458,11 @@ export const FormaOnda = () => {
   const tempo = proyecto?.tempo;
   const desfase = audio?.desfaseInicio ?? 0;
   const duracion = audio?.duracionSegundos ?? 0;
+  // Solo cambia si cambian el tempo o el audio (pulsos, inicio), no al editar cortes
+  const rejilla = useMemo(() => rejillaDe(proyecto), [tempo, audio]);
   useEffect(() => {
     const instancia = onda.current;
-    if (!listo || instancia === null || tempo === undefined || duracion <= 0) return;
+    if (!listo || instancia === null || rejilla === null || duracion <= 0) return;
     capaRejilla.current?.remove();
     const capa = document.createElement('div');
     Object.assign(capa.style, {
@@ -350,13 +473,13 @@ export const FormaOnda = () => {
     });
 
     const ancho = instancia.getWrapper().clientWidth;
-    const pixelesCompas = (duracionCompas(tempo) / duracion) * ancho;
+    const pixelesCompas = (duracionCompasMedia(rejilla, duracion) / duracion) * ancho;
     // Con poco zoom no caben todos los números: se rotula uno de cada 2, 4, 8…
     let cadaCuantos = 1;
     while (pixelesCompas * cadaCuantos < 28) cadaCuantos *= 2;
-    const dibujarPulsos = pixelesCompas / tempo.pulsosPorCompas >= 6;
+    const dibujarPulsos = pixelesCompas / rejilla.pulsosPorCompas >= 6;
 
-    for (const linea of lineasRejilla(duracion, tempo, desfase)) {
+    for (const linea of lineasRejilla(duracion, rejilla)) {
       if (!linea.esCompas && !dibujarPulsos) continue;
       const marca = document.createElement('div');
       Object.assign(marca.style, {
@@ -385,7 +508,59 @@ export const FormaOnda = () => {
     }
     instancia.getWrapper().append(capa);
     capaRejilla.current = capa;
-  }, [listo, tempo, desfase, duracion, zoom]);
+  }, [listo, rejilla, duracion, zoom]);
+
+  // Marca del compás 1: se arrastra para mover la rejilla y todos los cortes a la vez
+  useEffect(() => {
+    const instancia = onda.current;
+    if (!listo || instancia === null || duracion <= 0) return;
+    const marca = document.createElement('div');
+    marca.setAttribute(ATRIBUTO_MARCA, '');
+    marca.title =
+      'Inicio del compás 1. Arrástralo hasta el primer golpe: la rejilla y todos los cortes se mueven con él';
+    Object.assign(marca.style, {
+      position: 'absolute',
+      top: '0',
+      bottom: '0',
+      left: `${(desfase / duracion) * 100}%`,
+      width: '11px',
+      marginLeft: '-5px',
+      cursor: 'ew-resize',
+      zIndex: '7',
+    });
+    const linea = document.createElement('div');
+    Object.assign(linea.style, {
+      position: 'absolute',
+      top: '0',
+      bottom: '0',
+      left: '5px',
+      width: '2px',
+      background: COLORES.marcaInicio,
+      pointerEvents: 'none',
+    });
+    const pestana = document.createElement('div');
+    pestana.textContent = '1';
+    Object.assign(pestana.style, {
+      position: 'absolute',
+      top: '0',
+      left: '5px',
+      padding: '1px 5px',
+      borderRadius: '0 3px 3px 0',
+      background: COLORES.marcaInicio,
+      color: '#fff',
+      fontSize: '10px',
+      fontFamily: 'ui-monospace, monospace',
+      whiteSpace: 'nowrap',
+      pointerEvents: 'none',
+    });
+    marca.append(linea, pestana);
+    instancia.getWrapper().append(marca);
+    marcaInicio.current = marca;
+    return () => {
+      marca.remove();
+      marcaInicio.current = null;
+    };
+  }, [listo, desfase, duracion, zoom]);
 
   // Cortes como regiones. Se redibujan enteros: son pocos y así no se desincronizan
   const cortes = proyecto?.cortes;
@@ -571,8 +746,7 @@ export const FormaOnda = () => {
   }, []);
 
   // El margen evita que el inicio exacto de un compás cuente como el anterior por redondeo
-  const compasActual =
-    tempo === undefined ? null : Math.floor((tiempo - desfase) / duracionCompas(tempo) + 1e-6) + 1;
+  const compasActual = rejilla === null ? null : compasEn(tiempo, rejilla);
 
   return (
     <section
@@ -645,7 +819,8 @@ export const FormaOnda = () => {
           Tramo limpio (un solo instrumento)
         </span>
         <span>
-          Clic: elegir corte · Doble clic o Enter: escucharlo · Arrastrar: nuevo corte · Rueda o
+          Clic: elegir corte · Doble clic o Enter: escucharlo · Arrastrar: nuevo corte · Marca
+          naranja 1: mover el compás 1 · Alt + arrastrar una línea: corregir un pulso · Rueda o
           RePág/AvPág: zoom · ← →: anterior o siguiente · L: bucle · Supr: borrar · ⌘/Ctrl+Z:
           deshacer · Espacio: todo el audio · Inicio: desde el principio
         </span>

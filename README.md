@@ -92,8 +92,11 @@ En [`/sampler`](https://diggin-samples.vercel.app/sampler) (o con **Sampler →*
 **Cargar y ajustar la rejilla**
 
 - Arrastra un audio (MP3, WAV, M4A, OGG o FLAC) o un proyecto `.diggin`. Si lo abres desde el historial con **Abrir en el sampler**, ya sabe el BPM y la estructura del prompt.
-- La rejilla marca compases y pulsos. Si Gemini tocó a medio o doble tempo, usa **÷2** y **×2**. El BPM admite decimales para afinar.
-- **Inicio del compás 1** coloca la rejilla donde empieza la música. **Detectar** lo busca solo.
+- Al cargar el audio, el sampler busca el pulso de la música. La rejilla **sigue la música**: cada línea cae en un pulso real, aunque el tempo se acelere o se frene (Gemini rara vez toca a un tempo exacto). El BPM que se muestra es la media.
+- Si un pulso no cae en su golpe, **Alt + arrastrar** su línea lo corrige. **Volver a detectar** repite el análisis.
+- La rejilla **Fija** usa un tempo constante con decimales, para audios hechos con metrónomo.
+- Si la rejilla va a medio o doble tempo, usa **÷2** y **×2**.
+- La **marca naranja 1** (o **Inicio del compás 1**) dice dónde empieza el compás 1. Con la rejilla que sigue la música salta de pulso en pulso.
 
 **Cortar**
 
@@ -128,6 +131,7 @@ En [`/sampler`](https://diggin-samples.vercel.app/sampler) (o con **Sampler →*
 | Supr                  | Borrar el corte elegido                |
 | M                     | Activar o desactivar el imán           |
 | Rueda o RePág / AvPág | Zoom                                   |
+| Alt + arrastrar línea | Corregir un pulso de la rejilla        |
 | ⌘Z / Ctrl+Z           | Deshacer                               |
 | ⌘S / Ctrl+S (⌘⇧S)     | Guardar el `.diggin` (en otro archivo) |
 

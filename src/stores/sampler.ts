@@ -23,7 +23,15 @@ import {
   olvidarDecodificados,
   reproducirTramo,
 } from '@/lib/audio/motor';
-import { ajustarARejilla, duracionResolucion, type ResolucionIman } from '@/lib/audio/rejilla';
+import { detectarPulsos } from '@/lib/audio/pulsos';
+import {
+  ajustarARejilla,
+  crearRejilla,
+  duracionResolucionEn,
+  pulsoMasCercano,
+  type Rejilla,
+  type ResolucionIman,
+} from '@/lib/audio/rejilla';
 import {
   eliminarProyecto,
   guardarAudio,
@@ -52,6 +60,7 @@ import {
   extensionAudio,
   type AudioProyecto,
   type Corte,
+  type ModoRejilla,
   type Proyecto,
 } from '@/lib/proyecto/formato';
 import { resumenFiltros } from '@/lib/resumen';
@@ -102,7 +111,11 @@ export const $modoCortes = atom<ModoCortes | null>(null);
 
 // --- Deshacer ---
 
-type EstadoCortes = { cortes: Corte[]; modo: ModoCortes | null };
+/** Rejilla del audio principal: lo que hay que recuperar al deshacer un cambio en ella. */
+type EstadoRejilla = Pick<AudioProyecto, 'desfaseInicio' | 'pulsos' | 'rejilla'> & { bpm: number };
+
+/** Lo que recupera "deshacer": los cortes, cómo se generaron y la rejilla. */
+type EstadoCortes = { cortes: Corte[]; modo: ModoCortes | null; rejilla: EstadoRejilla | null };
 
 const LIMITE_DESHACER = 30;
 
@@ -113,13 +126,40 @@ const guardarParaDeshacer = (): void => {
   const proyecto = $proyecto.get();
   if (proyecto === null) return;
   $pilaDeshacer.set(
-    [...$pilaDeshacer.get(), { cortes: proyecto.cortes, modo: $modoCortes.get() }].slice(
-      -LIMITE_DESHACER,
-    ),
+    [
+      ...$pilaDeshacer.get(),
+      { cortes: proyecto.cortes, modo: $modoCortes.get(), rejilla: estadoRejilla(proyecto) },
+    ].slice(-LIMITE_DESHACER),
   );
 };
 
 const crearId = (): string => crypto.randomUUID();
+
+const estadoRejilla = (proyecto: Proyecto): EstadoRejilla | null => {
+  const audio = audioPrincipal(proyecto);
+  return audio === undefined
+    ? null
+    : {
+        desfaseInicio: audio.desfaseInicio,
+        pulsos: audio.pulsos,
+        rejilla: audio.rejilla,
+        bpm: proyecto.tempo.bpm,
+      };
+};
+
+/** Cambia la rejilla del audio principal (y el BPM) sin tocar los cortes. */
+const ponerRejilla = (cambio: Partial<EstadoRejilla>): void => {
+  modificarProyecto((proyecto) => {
+    const [audio, ...resto] = proyecto.audios;
+    if (audio === undefined) return proyecto;
+    const { bpm, ...delAudio } = cambio;
+    return {
+      ...proyecto,
+      tempo: bpm === undefined ? proyecto.tempo : { ...proyecto.tempo, bpm },
+      audios: [{ ...audio, ...delAudio }, ...resto],
+    };
+  });
+};
 
 /** Aplica un cambio al proyecto abierto y actualiza la fecha de modificación. */
 const modificarProyecto = (cambio: (proyecto: Proyecto) => Proyecto): void => {
@@ -152,6 +192,7 @@ export const deshacer = (): void => {
   if (anterior === undefined) return;
   $pilaDeshacer.set(pila.slice(0, -1));
   detenerCorte();
+  if (anterior.rejilla !== null) ponerRejilla(anterior.rejilla);
   ponerCortes(anterior.cortes, anterior.modo);
   mostrarMensaje('Deshecho');
 };
@@ -160,10 +201,15 @@ export const deshacer = (): void => {
 export const audioPrincipal = (proyecto: Proyecto | null): AudioProyecto | undefined =>
   proyecto?.audios[0];
 
+/** Rejilla del audio principal: la que sigue la música o la de tempo fijo. */
+export const rejillaDe = (proyecto: Proyecto | null): Rejilla | null => {
+  const audio = audioPrincipal(proyecto);
+  return proyecto === null || audio === undefined ? null : crearRejilla(proyecto.tempo, audio);
+};
+
 const parametrosCortes = (proyecto: Proyecto, audio: AudioProyecto) => ({
   secciones: proyecto.diggin === null ? null : seccionesDesdeFiltros(proyecto.diggin.filtros),
-  tempo: proyecto.tempo,
-  desfaseInicio: audio.desfaseInicio,
+  rejilla: crearRejilla(proyecto.tempo, audio),
   duracionAudio: audio.duracionSegundos,
   idAudio: audio.id,
   crearId,
@@ -180,8 +226,7 @@ export const generarCortes = (modo: ModoCortes, recordar = true): boolean => {
   if (modo.tipo === 'rejilla') {
     const cuantos = contarCortesRejilla(
       modo.division,
-      proyecto.tempo,
-      audio.desfaseInicio,
+      crearRejilla(proyecto.tempo, audio),
       audio.duracionSegundos,
     );
     if (cuantos > MAXIMO_CORTES) {
@@ -487,6 +532,8 @@ export const cargarAudio = async (archivo: File): Promise<void> => {
     origen: ($proyecto.get()?.diggin ?? null) === null ? 'importado' : 'gemini',
     duracionSegundos,
     desfaseInicio,
+    pulsos: null,
+    rejilla: 'fija',
   };
 
   // Un proyecto a la espera de audio (abierto desde el historial) lo recibe; si ya tenía
@@ -511,6 +558,7 @@ export const cargarAudio = async (archivo: File): Promise<void> => {
   $estadoCarga.set({ tipo: 'inactivo' });
   reiniciarEdicion();
 
+  await analizarRitmo(false);
   if (base.diggin !== null) generarCortes({ tipo: 'secciones' }, false);
 };
 
@@ -658,28 +706,190 @@ export const abrirArchivo = (archivo: File): Promise<void> =>
 
 // --- Tempo, desfase e imán ---
 
-/** Cambia el BPM fino del audio. No toca los filtros originales del prompt. */
-export const cambiarBpm = (bpm: number): void => {
-  if (!Number.isFinite(bpm)) return;
-  const limitado = Math.min(BPM_SAMPLER_MAXIMO, Math.max(BPM_SAMPLER_MINIMO, bpm));
-  modificarProyecto((proyecto) => ({
-    ...proyecto,
-    tempo: { ...proyecto.tempo, bpm: Math.round(limitado * 100) / 100 },
-  }));
+// --- Rejilla: pulsos, tempo e inicio ---
+
+/** Cambios de rejilla seguidos (flechas, arrastres) que cuentan como un solo paso de deshacer. */
+const AGRUPAR_DESHACER_MS = 1500;
+let ultimoCambioRejilla = 0;
+
+const guardarRejillaParaDeshacer = (): void => {
+  const ahora = Date.now();
+  if (ahora - ultimoCambioRejilla > AGRUPAR_DESHACER_MS) guardarParaDeshacer();
+  ultimoCambioRejilla = ahora;
+};
+
+/** El pulso más cercano a un tiempo, si la rejilla sigue la música. */
+const pegarAPulso = (audio: AudioProyecto, segundos: number): number => {
+  if (audio.rejilla !== 'musica' || audio.pulsos === null || audio.pulsos.length === 0) {
+    return segundos;
+  }
+  return audio.pulsos[pulsoMasCercano(audio.pulsos, segundos)] ?? segundos;
+};
+
+/**
+ * Busca los pulsos de la música y activa la rejilla que los sigue. El compás 1 se pone
+ * en el primer pulso que suena. Si no se encuentra un pulso claro, se queda la rejilla fija.
+ */
+export const analizarRitmo = async (recordar = true): Promise<boolean> => {
+  const proyecto = $proyecto.get();
+  const audio = audioPrincipal(proyecto);
+  const buffer = audio === undefined ? undefined : obtenerDecodificado(audio.id);
+  if (proyecto === null || audio === undefined || buffer === undefined) return false;
+  $estadoCarga.set({ tipo: 'cargando', texto: 'Buscando el pulso de la música…' });
+  // Deja que se pinte el aviso antes del cálculo, que ocupa el navegador un momento
+  await new Promise((resolver) => setTimeout(resolver, 30));
+  const canales = Array.from({ length: buffer.numberOfChannels }, (_, canal) =>
+    buffer.getChannelData(canal),
+  );
+  const resultado = detectarPulsos(
+    canales,
+    buffer.sampleRate,
+    proyecto.diggin?.filtros.bpm ?? null,
+  );
+  $estadoCarga.set({ tipo: 'inactivo' });
+  if (resultado === null) {
+    mostrarMensaje('No se ha encontrado un pulso claro: se usa la rejilla de tempo fijo.');
+    return false;
+  }
+  // El compás 1, en el primer pulso que coincide con el comienzo del sonido (o después)
+  const comienzo = detectarInicio(muestrasDe(buffer));
+  const primero =
+    resultado.pulsos.find((pulso) => pulso >= comienzo - 0.03) ?? resultado.pulsos[0] ?? 0;
+  if (recordar) guardarParaDeshacer();
+  ponerRejilla({
+    pulsos: resultado.pulsos,
+    rejilla: 'musica',
+    desfaseInicio: primero,
+    bpm: Math.round(resultado.bpmMedio * 100) / 100,
+  });
+  recalcularSiAutomaticos();
+  return true;
+};
+
+/** Cambia entre la rejilla que sigue la música y la de tempo fijo. */
+export const cambiarModoRejilla = async (modo: ModoRejilla): Promise<void> => {
+  const audio = audioPrincipal($proyecto.get());
+  if (audio === undefined || audio.rejilla === modo) return;
+  if (modo === 'musica' && audio.pulsos === null) {
+    await analizarRitmo();
+    return;
+  }
+  guardarParaDeshacer();
+  ponerRejilla({
+    rejilla: modo,
+    desfaseInicio:
+      modo === 'musica'
+        ? pegarAPulso({ ...audio, rejilla: modo }, audio.desfaseInicio)
+        : audio.desfaseInicio,
+  });
   recalcularSiAutomaticos();
 };
 
-/** Cambia el desfase de inicio del audio principal, en segundos. */
+/** Cambia el BPM de la rejilla fija. No toca los filtros originales del prompt. */
+export const cambiarBpm = (bpm: number): void => {
+  if (!Number.isFinite(bpm)) return;
+  const limitado = Math.min(BPM_SAMPLER_MAXIMO, Math.max(BPM_SAMPLER_MINIMO, bpm));
+  ponerRejilla({ bpm: Math.round(limitado * 100) / 100 });
+  recalcularSiAutomaticos();
+};
+
+/**
+ * ÷2 y ×2. Con la rejilla fija, cambia el BPM. Con la que sigue la música, quita un pulso
+ * de cada dos o añade uno entre cada dos: sirve cuando la detección toma la corchea por la
+ * negra o al revés.
+ */
+export const escalarTempo = (factor: 0.5 | 2): void => {
+  const proyecto = $proyecto.get();
+  const audio = audioPrincipal(proyecto);
+  if (proyecto === null || audio === undefined) return;
+  if (audio.rejilla !== 'musica' || audio.pulsos === null) {
+    cambiarBpm(proyecto.tempo.bpm * factor);
+    return;
+  }
+  const { pulsos } = audio;
+  const cero = pulsoMasCercano(pulsos, audio.desfaseInicio);
+  const nuevos =
+    factor === 0.5
+      ? pulsos.filter((_, indice) => (indice - cero) % 2 === 0)
+      : pulsos.flatMap((pulso, indice) => {
+          const siguiente = pulsos[indice + 1];
+          return siguiente === undefined ? [pulso] : [pulso, (pulso + siguiente) / 2];
+        });
+  if (nuevos.length < 2) return;
+  guardarParaDeshacer();
+  ponerRejilla({ pulsos: nuevos, bpm: Math.round(proyecto.tempo.bpm * factor * 100) / 100 });
+  recalcularSiAutomaticos();
+};
+
+/** Fija el inicio de la rejilla del audio principal, sin tocar los cortes. */
+const ponerDesfase = (segundos: number): void => {
+  ponerRejilla({ desfaseInicio: segundos });
+};
+
+/**
+ * Mueve el inicio del compás 1, en segundos. Con la rejilla que sigue la música, el
+ * compás 1 se pega al pulso más cercano y los cortes hechos a mano se quedan donde están
+ * (siguen sobre sus golpes). Con la rejilla fija, la rejilla entera se desplaza y los
+ * cortes también: los automáticos se recalculan y los editados se mueven lo mismo, para
+ * que el patrón siga cuadrando. Se puede deshacer.
+ */
 export const cambiarDesfase = (segundos: number): void => {
-  if (!Number.isFinite(segundos)) return;
-  modificarProyecto((proyecto) => {
-    const [audio, ...resto] = proyecto.audios;
-    if (audio === undefined) return proyecto;
-    const limitado = Math.min(audio.duracionSegundos, Math.max(0, segundos));
-    return {
-      ...proyecto,
-      audios: [{ ...audio, desfaseInicio: Math.round(limitado * 10000) / 10000 }, ...resto],
-    };
+  const proyecto = $proyecto.get();
+  const audio = audioPrincipal(proyecto);
+  if (proyecto === null || audio === undefined || !Number.isFinite(segundos)) return;
+  const limitado =
+    Math.round(
+      pegarAPulso(audio, Math.min(audio.duracionSegundos, Math.max(0, segundos))) * 10000,
+    ) / 10000;
+  const delta = limitado - audio.desfaseInicio;
+  if (delta === 0) return;
+
+  guardarRejillaParaDeshacer();
+  ponerDesfase(limitado);
+
+  const modo = $modoCortes.get();
+  if (modo !== null) {
+    generarCortes(modo, false);
+    return;
+  }
+  if (audio.rejilla === 'musica') return;
+  // Rejilla fija y cortes editados: todos se desplazan lo mismo; los que se salen se recortan
+  const desplazados = proyecto.cortes
+    .map((corte) => ({
+      ...corte,
+      inicio: Math.max(0, corte.inicio + delta),
+      fin: Math.min(audio.duracionSegundos, corte.fin + delta),
+    }))
+    .filter((corte) => corte.fin - corte.inicio >= DURACION_MINIMA_CORTE);
+  ponerCortes(desplazados, null);
+  // Si sonaba un corte en bucle, sigue sonando en su sitio nuevo
+  const sonando = $corteSonando.get();
+  if (sonando !== null && $bucle.get()) escucharCorte(sonando, true);
+};
+
+/** Separación mínima que se deja entre un pulso corregido a mano y sus vecinos. */
+const SEPARACION_MINIMA_PULSOS = 0.03;
+
+/**
+ * Corrige a mano un pulso de la rejilla que sigue la música (el índice es el de la lista
+ * de pulsos). Los cortes automáticos se recalculan; los hechos a mano no se tocan.
+ */
+export const moverPulso = (indice: number, segundos: number): void => {
+  const audio = audioPrincipal($proyecto.get());
+  if (audio === undefined || audio.pulsos === null) return;
+  const { pulsos } = audio;
+  const actual = pulsos[indice];
+  if (actual === undefined || !Number.isFinite(segundos)) return;
+  const minimo = (pulsos[indice - 1] ?? Number.NEGATIVE_INFINITY) + SEPARACION_MINIMA_PULSOS;
+  const maximo = (pulsos[indice + 1] ?? Number.POSITIVE_INFINITY) - SEPARACION_MINIMA_PULSOS;
+  const nuevo = Math.min(maximo, Math.max(minimo, Math.max(0, segundos)));
+  if (Math.abs(nuevo - actual) < 1e-4) return;
+  guardarParaDeshacer();
+  const nuevos = pulsos.map((pulso, otro) => (otro === indice ? nuevo : pulso));
+  // Si era el pulso del compás 1, el inicio se va con él
+  ponerRejilla({
+    pulsos: nuevos,
+    desfaseInicio: Math.abs(actual - audio.desfaseInicio) < 1e-6 ? nuevo : audio.desfaseInicio,
   });
   recalcularSiAutomaticos();
 };
@@ -702,21 +912,16 @@ const ajustarIntervalo = (inicio: number, fin: number): { inicio: number; fin: n
   let nuevoInicio = Math.max(0, Math.min(inicio, fin));
   let nuevoFin = Math.min(audio.duracionSegundos, Math.max(inicio, fin));
   if (iman.activo) {
+    const rejilla = crearRejilla(proyecto.tempo, audio);
     const ajustar = (tiempo: number): number =>
-      ajustarARejilla(
-        tiempo,
-        iman.resolucion,
-        proyecto.tempo,
-        audio.desfaseInicio,
-        audio.duracionSegundos,
-      );
+      ajustarARejilla(tiempo, iman.resolucion, rejilla, audio.duracionSegundos);
     nuevoInicio = ajustar(nuevoInicio);
     nuevoFin = ajustar(nuevoFin);
     // Si el imán junta los dos bordes, el corte ocupa al menos una división
     if (nuevoFin - nuevoInicio < DURACION_MINIMA_CORTE) {
       nuevoFin = Math.min(
         audio.duracionSegundos,
-        nuevoInicio + duracionResolucion(iman.resolucion, proyecto.tempo),
+        nuevoInicio + duracionResolucionEn(nuevoInicio, iman.resolucion, rejilla),
       );
     }
   }
@@ -782,7 +987,9 @@ export const trocear = (id: string, division: Division): void => {
   const proyecto = $proyecto.get();
   const corte = proyecto?.cortes.find((candidato) => candidato.id === id);
   if (proyecto === null || corte === undefined) return;
-  const trozos = trocearCorte(corte, division, proyecto.tempo, crearId);
+  const audio = audioPrincipal(proyecto);
+  if (audio === undefined) return;
+  const trozos = trocearCorte(corte, division, crearRejilla(proyecto.tempo, audio), crearId);
   if (proyecto.cortes.length - 1 + trozos.length > MAXIMO_CORTES) {
     mostrarMensaje(`Saldrían más de ${MAXIMO_CORTES} cortes. Borra algunos antes de trocear.`);
     return;

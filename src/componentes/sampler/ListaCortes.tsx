@@ -6,7 +6,8 @@ import {
   ETIQUETAS_DIVISION,
   type Division,
 } from '@/lib/audio/cortesAutomaticos';
-import type { Corte, Tempo } from '@/lib/proyecto/formato';
+import type { Rejilla } from '@/lib/audio/rejilla';
+import type { Corte } from '@/lib/proyecto/formato';
 import {
   $bucle,
   $corteSeleccionado,
@@ -17,6 +18,7 @@ import {
   escucharCorte,
   exportarCorte,
   exportarTodos,
+  rejillaDe,
   renombrarCorte,
   seleccionarCorte,
   trocear,
@@ -25,14 +27,14 @@ import {
 const claseBotonPequeno = `${claseBoton} !px-2 !py-1 !text-xs`;
 
 /** Duración en lenguaje musical cuando cae en la rejilla (1/16, 1 compás…); si no, en segundos. */
-const duracionMusical = (corte: Corte, tempo: Tempo): string => {
-  const pulsos = ((corte.fin - corte.inicio) * tempo.bpm) / 60;
+const duracionMusical = (corte: Corte, rejilla: Rejilla): string => {
+  const pulsos = rejilla.pulso(corte.fin) - rejilla.pulso(corte.inicio);
   const exacto = (valor: number): boolean => Math.abs(pulsos - valor) < 0.02;
   if (exacto(0.25)) return '1/16';
   if (exacto(0.5)) return '1/8';
   if (exacto(1)) return '1 pulso';
   if (exacto(2)) return '2 pulsos';
-  const compases = pulsos / tempo.pulsosPorCompas;
+  const compases = pulsos / rejilla.pulsosPorCompas;
   const redondeo = Math.round(compases);
   // Se compara el redondeo: 0,9999999 compases por coma flotante también es 1 compás
   if (Math.abs(compases - redondeo) < 0.005 && redondeo >= 1) {
@@ -44,12 +46,12 @@ const duracionMusical = (corte: Corte, tempo: Tempo): string => {
 type PropsFila = {
   corte: Corte;
   numero: number;
-  tempo: Tempo;
+  rejilla: Rejilla;
   elegido: boolean;
   sonando: boolean;
 };
 
-const Fila = ({ corte, numero, tempo, elegido, sonando }: PropsFila) => {
+const Fila = ({ corte, numero, rejilla, elegido, sonando }: PropsFila) => {
   const [editando, setEditando] = useState(false);
   const [nombre, setNombre] = useState(corte.nombre);
   const fila = useRef<HTMLLIElement>(null);
@@ -121,7 +123,7 @@ const Fila = ({ corte, numero, tempo, elegido, sonando }: PropsFila) => {
         )}
       </div>
       <span className="w-20 font-mono text-xs text-texto-suave">{corte.inicio.toFixed(3)} s</span>
-      <span className="w-20 text-xs text-texto-suave">{duracionMusical(corte, tempo)}</span>
+      <span className="w-20 text-xs text-texto-suave">{duracionMusical(corte, rejilla)}</span>
       <div className="flex items-center gap-1" onClick={(evento) => evento.stopPropagation()}>
         <button
           type="button"
@@ -183,8 +185,9 @@ export const ListaCortes = () => {
   const seleccionado = useStore($corteSeleccionado);
   const sonando = useStore($corteSonando);
   const bucle = useStore($bucle);
-  if (proyecto === null || proyecto.audios.length === 0) return null;
-  const { cortes, tempo } = proyecto;
+  const rejilla = rejillaDe(proyecto);
+  if (proyecto === null || rejilla === null) return null;
+  const { cortes } = proyecto;
 
   return (
     <section aria-labelledby="titulo-cortes" className={clasePanel}>
@@ -217,7 +220,7 @@ export const ListaCortes = () => {
               key={corte.id}
               corte={corte}
               numero={indice + 1}
-              tempo={tempo}
+              rejilla={rejilla}
               elegido={corte.id === seleccionado}
               sonando={corte.id === sonando}
             />

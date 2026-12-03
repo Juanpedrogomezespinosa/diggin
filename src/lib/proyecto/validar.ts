@@ -5,6 +5,7 @@ import {
   BPM_SAMPLER_MINIMO,
   CARPETA_AUDIO,
   FORMATO_PROYECTO,
+  MODOS_REJILLA,
   ORIGENES_AUDIO,
   ORIGENES_CORTE,
   PULSOS_POR_DEFECTO,
@@ -64,6 +65,19 @@ const validarTempo = (valor: unknown): Tempo => {
   };
 };
 
+/** Pulsos: números en orden creciente. Si la lista está dañada, se descarta entera. */
+const validarPulsos = (valor: unknown): number[] | null => {
+  if (!Array.isArray(valor) || valor.length < 2) return null;
+  const pulsos: number[] = [];
+  for (const elemento of valor as unknown[]) {
+    if (!esNumero(elemento) || elemento < 0) return null;
+    const anterior = pulsos.at(-1);
+    if (anterior !== undefined && elemento <= anterior) return null;
+    pulsos.push(elemento);
+  }
+  return pulsos;
+};
+
 const validarAudio = (valor: unknown): AudioProyecto | null => {
   if (!esObjeto(valor)) return null;
   const { id, archivo, duracionSegundos, desfaseInicio } = valor;
@@ -79,6 +93,9 @@ const validarAudio = (valor: unknown): AudioProyecto | null => {
     origen: opcion(ORIGENES_AUDIO, valor['origen'], 'importado'),
     duracionSegundos: esNumero(duracionSegundos) && duracionSegundos > 0 ? duracionSegundos : 0,
     desfaseInicio: esNumero(desfaseInicio) && desfaseInicio >= 0 ? desfaseInicio : 0,
+    pulsos: validarPulsos(valor['pulsos']),
+    // Los proyectos anteriores a la rejilla que sigue la música no tienen pulsos: fija
+    rejilla: opcion(MODOS_REJILLA, valor['rejilla'], 'fija'),
   };
 };
 

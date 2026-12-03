@@ -11,6 +11,13 @@ export const TIPO_MIME_PROYECTO = 'application/x-diggin';
 export const NOMBRE_JSON = 'proyecto.json';
 export const CARPETA_AUDIO = 'audio/';
 
+/**
+ * Rejilla de un audio: la que sigue los pulsos detectados en la música o una de tempo
+ * fijo (BPM e inicio). La fija sirve para audios hechos con metrónomo o sin pulso claro.
+ */
+export const MODOS_REJILLA = ['musica', 'fija'] as const;
+export type ModoRejilla = (typeof MODOS_REJILLA)[number];
+
 /** De dónde viene un audio del proyecto. */
 export const ORIGENES_AUDIO = ['gemini', 'importado'] as const;
 export type OrigenAudio = (typeof ORIGENES_AUDIO)[number];
@@ -44,6 +51,9 @@ export type AudioProyecto = {
   duracionSegundos: number;
   /** Segundos desde el principio del archivo hasta el primer compás real. */
   desfaseInicio: number;
+  /** Segundo en que cae cada pulso de la música, en orden. null = sin detectar. */
+  pulsos: number[] | null;
+  rejilla: ModoRejilla;
 };
 
 export type Corte = {
