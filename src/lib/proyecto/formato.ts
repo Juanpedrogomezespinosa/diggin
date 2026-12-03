@@ -1,0 +1,123 @@
+import type { Filtros } from '@/tipos/filtros';
+
+/** Identificador del formato dentro de proyecto.json. */
+export const FORMATO_PROYECTO = 'diggin-proyecto';
+
+/** Versión actual del formato. Súbela solo si cambia la estructura de forma incompatible. */
+export const VERSION_PROYECTO = 1;
+
+export const EXTENSION_PROYECTO = '.diggin';
+export const TIPO_MIME_PROYECTO = 'application/x-diggin';
+export const NOMBRE_JSON = 'proyecto.json';
+export const CARPETA_AUDIO = 'audio/';
+
+/** De dónde viene un audio del proyecto. */
+export const ORIGENES_AUDIO = ['gemini', 'importado'] as const;
+export type OrigenAudio = (typeof ORIGENES_AUDIO)[number];
+
+/** Cómo se creó un corte: por sección del prompt, por la rejilla, al azar, troceando otro o a mano. */
+export const ORIGENES_CORTE = ['seccion', 'rejilla', 'sorpresa', 'troceo', 'manual'] as const;
+export type OrigenCorte = (typeof ORIGENES_CORTE)[number];
+
+/** Datos del generador de los que sale el audio. null si el audio no viene de un prompt. */
+export type DatosDiggin = {
+  /** Id de la entrada del historial, si se abrió desde ahí. */
+  idHistorial: string | null;
+  prompt: string;
+  filtros: Filtros;
+};
+
+export type Tempo = {
+  /** BPM fino del audio real; puede llevar decimales para ajustar la rejilla. */
+  bpm: number;
+  pulsosPorCompas: number;
+};
+
+export type AudioProyecto = {
+  id: string;
+  /** Ruta dentro del ZIP, por ejemplo "audio/a1.mp3". */
+  archivo: string;
+  /** Tipo MIME del archivo original. */
+  tipo: string;
+  nombreOriginal: string;
+  origen: OrigenAudio;
+  duracionSegundos: number;
+  /** Segundos desde el principio del archivo hasta el primer compás real. */
+  desfaseInicio: number;
+};
+
+export type Corte = {
+  id: string;
+  /** Id del audio al que pertenece. */
+  audio: string;
+  nombre: string;
+  /** Segundos desde el principio del archivo. */
+  inicio: number;
+  fin: number;
+  origen: OrigenCorte;
+  /** Suena un solo instrumento: tramo limpio para samplear. */
+  limpio: boolean;
+};
+
+export type Proyecto = {
+  formato: typeof FORMATO_PROYECTO;
+  version: number;
+  nombre: string;
+  /** Fechas en formato ISO 8601. */
+  creadoEn: string;
+  modificadoEn: string;
+  diggin: DatosDiggin | null;
+  tempo: Tempo;
+  audios: AudioProyecto[];
+  cortes: Corte[];
+  // Reservados para las fases siguientes. En la versión 1 se guardan tal cual.
+  pads: unknown[];
+  patrones: unknown[];
+  mezclador: unknown;
+  pistas: unknown[];
+};
+
+export const BPM_SAMPLER_MINIMO = 20;
+export const BPM_SAMPLER_MAXIMO = 300;
+export const BPM_POR_DEFECTO = 90;
+export const PULSOS_POR_DEFECTO = 4;
+
+/** Proyecto vacío con un nombre y, opcionalmente, los datos del generador. */
+export const crearProyecto = (nombre: string, diggin: DatosDiggin | null = null): Proyecto => {
+  const ahora = new Date().toISOString();
+  return {
+    formato: FORMATO_PROYECTO,
+    version: VERSION_PROYECTO,
+    nombre,
+    creadoEn: ahora,
+    modificadoEn: ahora,
+    diggin,
+    tempo: { bpm: diggin?.filtros.bpm ?? BPM_POR_DEFECTO, pulsosPorCompas: PULSOS_POR_DEFECTO },
+    audios: [],
+    cortes: [],
+    pads: [],
+    patrones: [],
+    mezclador: null,
+    pistas: [],
+  };
+};
+
+/** Extensión de archivo a partir del tipo MIME o del nombre original. */
+export const extensionAudio = (tipo: string, nombreOriginal: string): string => {
+  const delNombre = /\.([a-z0-9]{2,4})$/i.exec(nombreOriginal)?.[1];
+  if (delNombre !== undefined) return delNombre.toLowerCase();
+  const porTipo: Record<string, string> = {
+    'audio/mpeg': 'mp3',
+    'audio/mp3': 'mp3',
+    'audio/wav': 'wav',
+    'audio/x-wav': 'wav',
+    'audio/wave': 'wav',
+    'audio/mp4': 'm4a',
+    'audio/x-m4a': 'm4a',
+    'audio/aac': 'aac',
+    'audio/ogg': 'ogg',
+    'audio/webm': 'webm',
+    'audio/flac': 'flac',
+  };
+  return porTipo[tipo] ?? 'bin';
+};

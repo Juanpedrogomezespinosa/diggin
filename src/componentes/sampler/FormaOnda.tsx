@@ -1,0 +1,631 @@
+import { useStore } from '@nanostores/react';
+import { useEffect, useRef, useState } from 'react';
+import WaveSurfer from 'wavesurfer.js';
+import RegionsPlugin from 'wavesurfer.js/plugins/regions';
+import { claseBoton, clasePanel } from '@/componentes/ui/clases';
+import { detener, obtenerDecodificado, posicionReproduccion } from '@/lib/audio/motor';
+import { duracionCompas, lineasRejilla } from '@/lib/audio/rejilla';
+import type { Corte } from '@/lib/proyecto/formato';
+import {
+  $archivos,
+  $bucle,
+  $corteSeleccionado,
+  $corteSonando,
+  $proyecto,
+  alternarBucle,
+  alternarIman,
+  anadirCorte,
+  audioPrincipal,
+  borrarCorte,
+  deshacer,
+  detenerCorte,
+  escucharCorte,
+  moverCorte,
+  seleccionarCorte,
+} from '@/stores/sampler';
+
+type Regiones = ReturnType<typeof RegionsPlugin.create>;
+
+// Wavesurfer dibuja dentro de un shadow DOM: ahí no llegan las clases de Tailwind,
+// así que la rejilla y las regiones usan estos colores de la paleta en línea.
+const COLORES = {
+  onda: '#968e84',
+  progreso: '#eba26f',
+  cursor: '#efece6',
+  texto: '#efece6',
+  lineaCompas: 'rgba(239, 236, 230, 0.32)',
+  lineaPulso: 'rgba(239, 236, 230, 0.09)',
+  // Dos tonos alternos para distinguir cortes contiguos
+  limpio: ['rgba(107, 142, 107, 0.30)', 'rgba(107, 142, 107, 0.18)'],
+  limpioSeleccionado: 'rgba(107, 142, 107, 0.55)',
+  normal: ['rgba(217, 119, 54, 0.16)', 'rgba(217, 119, 54, 0.07)'],
+  normalSeleccionado: 'rgba(217, 119, 54, 0.38)',
+  bordeCorte: 'rgba(239, 236, 230, 0.55)',
+  nuevo: 'rgba(227, 184, 102, 0.35)',
+  bordeSeleccion: '#d97736',
+};
+
+const ALTURA_ONDA = 160;
+/** Píxeles que hay que arrastrar para que empiece a dibujarse un corte (menos es un clic). */
+const UMBRAL_ARRASTRE = 5;
+/** Zoom máximo en píxeles por segundo: a 90 BPM, una semicorchea mide unos 170 px. */
+const ZOOM_MAXIMO = 1000;
+/** Cuánto amplía o reduce cada pulsación de RePág / AvPág. */
+const PASO_ZOOM_TECLA = 1.5;
+/** Sensibilidad de la rueda: un golpe de rueda (unos 100 px) amplía o reduce un 20 %. */
+const SENSIBILIDAD_RUEDA = 0.002;
+
+/** m:ss.mmm, para ver el tiempo con precisión de milisegundos. */
+const formatearPreciso = (segundos: number): string => {
+  const minutos = Math.floor(segundos / 60);
+  const resto = segundos - minutos * 60;
+  return `${minutos}:${resto.toFixed(3).padStart(6, '0')}`;
+};
+
+const etiquetaRegion = (corte: Corte): HTMLElement => {
+  const elemento = document.createElement('span');
+  elemento.textContent = corte.nombre;
+  Object.assign(elemento.style, {
+    display: 'block',
+    padding: '2px 5px',
+    fontSize: '11px',
+    lineHeight: '1.3',
+    color: COLORES.texto,
+    whiteSpace: 'nowrap',
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
+    fontFamily: 'system-ui, sans-serif',
+  });
+  return elemento;
+};
+
+/** Tipos de <input> en los que no se escribe: los atajos funcionan aunque tengan el foco. */
+const INPUTS_SIN_ESCRITURA = new Set(['file', 'checkbox', 'radio', 'button', 'submit', 'reset']);
+
+/** true si el teclado está escribiendo en un campo (y los atajos no deben actuar). */
+const esCampoDeEscritura = (destino: EventTarget | null): boolean =>
+  (destino instanceof HTMLInputElement && !INPUTS_SIN_ESCRITURA.has(destino.type)) ||
+  destino instanceof HTMLTextAreaElement ||
+  destino instanceof HTMLSelectElement ||
+  (destino instanceof HTMLElement && destino.isContentEditable);
+
+/** Ancho mínimo en pantalla para rotular un corte; con menos, los nombres se amontonan. */
+const ANCHO_MINIMO_ETIQUETA = 40;
+
+/** Forma de onda con la rejilla de compases y los cortes como regiones. */
+export const FormaOnda = () => {
+  const proyecto = useStore($proyecto);
+  const archivos = useStore($archivos);
+  const seleccionado = useStore($corteSeleccionado);
+  const bucle = useStore($bucle);
+  const corteSonando = useStore($corteSonando);
+  const contenedor = useRef<HTMLDivElement>(null);
+  const onda = useRef<WaveSurfer | null>(null);
+  const regiones = useRef<Regiones | null>(null);
+  const capaRejilla = useRef<HTMLDivElement | null>(null);
+  const [listo, setListo] = useState(false);
+  // Copia de "listo" para los manejadores creados una sola vez
+  const listoRef = useRef(false);
+  useEffect(() => {
+    listoRef.current = listo;
+  }, [listo]);
+  const [sonando, setSonando] = useState(false);
+  const [tiempo, setTiempo] = useState(0);
+  const [zoom, setZoom] = useState(0);
+  // Copia del zoom para la rueda: varios golpes seguidos se acumulan antes de volver a pintar
+  const zoomRef = useRef(0);
+  // Punto que debe quedarse quieto en pantalla al ampliar: un segundo del audio y su x visible
+  const anclaZoom = useRef<{ tiempo: number; x: number } | null>(null);
+
+  /**
+   * Amplía (factor > 1) o reduce (factor < 1) manteniendo `tiempo` en la posición `x` de la vista.
+   * Solo usa refs y el setter, así que sirve también en los manejadores creados una vez.
+   */
+  const ampliar = (factor: number, tiempo: number, x: number): void => {
+    const instancia = onda.current;
+    const caja = contenedor.current;
+    if (instancia === null || caja === null || !listoRef.current) return;
+    const duracionTotal = instancia.getDuration();
+    if (duracionTotal <= 0) return;
+    // Con zoom 0, wavesurfer encaja todo el audio en el ancho visible
+    const ajuste = caja.clientWidth / duracionTotal;
+    const nuevo = Math.min(ZOOM_MAXIMO, Math.max(zoomRef.current, ajuste) * factor);
+    const valor = nuevo <= ajuste * 1.01 ? 0 : Math.round(nuevo);
+    if (valor === zoomRef.current) return;
+    anclaZoom.current = { tiempo, x };
+    zoomRef.current = valor;
+    setZoom(valor);
+  };
+
+  const audio = audioPrincipal(proyecto);
+  const archivo = audio === undefined ? undefined : archivos.get(audio.id);
+
+  // Se crea una sola vez; el audio se carga aparte
+  useEffect(() => {
+    if (contenedor.current === null) return;
+    const plugin = RegionsPlugin.create();
+    const instancia = WaveSurfer.create({
+      container: contenedor.current,
+      height: ALTURA_ONDA,
+      waveColor: COLORES.onda,
+      progressColor: COLORES.progreso,
+      cursorColor: COLORES.cursor,
+      cursorWidth: 1,
+      normalize: true,
+      // Arrastrar sobre la onda dibuja un corte nuevo, así que no sirve para buscar
+      dragToSeek: false,
+      autoScroll: true,
+      plugins: [plugin],
+    });
+    instancia.on('play', () => {
+      // La onda y el motor de cortes no suenan a la vez
+      detenerCorte();
+      setSonando(true);
+    });
+    instancia.on('pause', () => setSonando(false));
+    instancia.on('finish', () => setSonando(false));
+    instancia.on('timeupdate', setTiempo);
+    const existe = (id: string): boolean =>
+      $proyecto.get()?.cortes.some((corte) => corte.id === id) === true;
+    plugin.on('region-clicked', (region, evento) => {
+      evento.stopPropagation();
+      if (Date.now() < ignorarClicHasta) return;
+      seleccionarCorte(region.id);
+      if ($bucle.get()) escucharCorte(region.id, true);
+      else instancia.setTime(region.start);
+    });
+    plugin.on('region-double-clicked', (region, evento) => {
+      evento.stopPropagation();
+      escucharCorte(region.id);
+    });
+    plugin.on('region-updated', (region) => {
+      if (existe(region.id)) moverCorte(region.id, region.start, region.end);
+    });
+
+    // Arrastrar para crear un corte. No se usa la selección por arrastre de wavesurfer
+    // porque cada región bloquea el arrastre aunque no se pueda mover, y con cortes
+    // contiguos no quedaría ningún hueco libre donde arrastrar.
+    const anfitrion = contenedor.current;
+    let arrastre: { x0: number; t0: number; previa: HTMLDivElement | null } | null = null;
+    let ignorarClicHasta = 0;
+
+    const tiempoEn = (clientX: number): number => {
+      const caja = instancia.getWrapper().getBoundingClientRect();
+      const proporcion = Math.min(1, Math.max(0, (clientX - caja.left) / caja.width));
+      return proporcion * instancia.getDuration();
+    };
+    /** true si el puntero está sobre el corte elegido, que se mueve y redimensiona él solo. */
+    const sobreCorteElegido = (evento: PointerEvent): boolean => {
+      const elegido = $corteSeleccionado.get();
+      return (
+        elegido !== null &&
+        evento
+          .composedPath()
+          .some(
+            (nodo) =>
+              nodo instanceof HTMLElement &&
+              (nodo.getAttribute('part') ?? '').split(' ').includes(elegido),
+          )
+      );
+    };
+    const alPulsarPuntero = (evento: PointerEvent): void => {
+      if (evento.button !== 0 || !listoRef.current || sobreCorteElegido(evento)) return;
+      arrastre = { x0: evento.clientX, t0: tiempoEn(evento.clientX), previa: null };
+    };
+    const alMoverPuntero = (evento: PointerEvent): void => {
+      if (arrastre === null) return;
+      if (arrastre.previa === null) {
+        if (Math.abs(evento.clientX - arrastre.x0) < UMBRAL_ARRASTRE) return;
+        arrastre.previa = document.createElement('div');
+        Object.assign(arrastre.previa.style, {
+          position: 'absolute',
+          top: '0',
+          bottom: '0',
+          background: COLORES.nuevo,
+          border: `1px dashed ${COLORES.bordeSeleccion}`,
+          pointerEvents: 'none',
+          zIndex: '6',
+        });
+        instancia.getWrapper().append(arrastre.previa);
+      }
+      evento.preventDefault();
+      const duracionTotal = instancia.getDuration();
+      const t1 = tiempoEn(evento.clientX);
+      arrastre.previa.style.left = `${(Math.min(arrastre.t0, t1) / duracionTotal) * 100}%`;
+      arrastre.previa.style.width = `${(Math.abs(t1 - arrastre.t0) / duracionTotal) * 100}%`;
+    };
+    const alSoltarPuntero = (evento: PointerEvent): void => {
+      if (arrastre === null) return;
+      const { t0, previa } = arrastre;
+      arrastre = null;
+      if (previa === null) return;
+      previa.remove();
+      // El clic que llega al soltar no debe elegir otro corte ni mover el cursor
+      ignorarClicHasta = Date.now() + 300;
+      anadirCorte(t0, tiempoEn(evento.clientX));
+    };
+    const alHacerClic = (evento: MouseEvent): void => {
+      if (Date.now() < ignorarClicHasta) {
+        evento.stopPropagation();
+        evento.preventDefault();
+      }
+    };
+    // Rueda vertical: zoom alrededor del ratón. El desplazamiento horizontal sigue moviendo la vista
+    const alGirarRueda = (evento: WheelEvent): void => {
+      if (Math.abs(evento.deltaY) <= Math.abs(evento.deltaX)) return;
+      evento.preventDefault();
+      // deltaMode 1: la rueda cuenta en líneas, no en píxeles
+      const delta = evento.deltaMode === 1 ? evento.deltaY * 16 : evento.deltaY;
+      const x = evento.clientX - anfitrion.getBoundingClientRect().left;
+      ampliar(Math.exp(-delta * SENSIBILIDAD_RUEDA), tiempoEn(evento.clientX), x);
+    };
+    anfitrion.addEventListener('wheel', alGirarRueda, { passive: false });
+    // En fase de captura: llega antes que los manejadores de dentro del shadow DOM
+    anfitrion.addEventListener('pointerdown', alPulsarPuntero, true);
+    anfitrion.addEventListener('click', alHacerClic, true);
+    window.addEventListener('pointermove', alMoverPuntero);
+    window.addEventListener('pointerup', alSoltarPuntero);
+
+    onda.current = instancia;
+    regiones.current = plugin;
+    return () => {
+      anfitrion.removeEventListener('wheel', alGirarRueda);
+      anfitrion.removeEventListener('pointerdown', alPulsarPuntero, true);
+      anfitrion.removeEventListener('click', alHacerClic, true);
+      window.removeEventListener('pointermove', alMoverPuntero);
+      window.removeEventListener('pointerup', alSoltarPuntero);
+      instancia.destroy();
+      onda.current = null;
+      regiones.current = null;
+      capaRejilla.current = null;
+    };
+  }, []);
+
+  // Carga el audio con los picos ya decodificados por el motor, para no decodificarlo dos veces
+  useEffect(() => {
+    const instancia = onda.current;
+    if (instancia === null || audio === undefined || archivo === undefined) return;
+    const buffer = obtenerDecodificado(audio.id);
+    if (buffer === undefined) return;
+    setListo(false);
+    capaRejilla.current?.remove();
+    capaRejilla.current = null;
+    let cancelado = false;
+    instancia
+      .loadBlob(archivo, [buffer.getChannelData(0)], buffer.duration)
+      .then(() => {
+        if (!cancelado) setListo(true);
+      })
+      .catch(() => {
+        // Si se cambia de audio a mitad de carga, wavesurfer cancela la anterior
+      });
+    return () => {
+      cancelado = true;
+    };
+  }, [audio?.id, archivo]);
+
+  useEffect(() => {
+    const instancia = onda.current;
+    if (!listo || instancia === null) return;
+    zoomRef.current = zoom;
+    instancia.zoom(zoom);
+    const ancla = anclaZoom.current;
+    anclaZoom.current = null;
+    if (ancla === null) return;
+    const colocar = (): void => {
+      const px = instancia.getWrapper().clientWidth / Math.max(instancia.getDuration(), 0.001);
+      instancia.setScroll(Math.max(0, ancla.tiempo * px - ancla.x));
+    };
+    colocar();
+    // wavesurfer vuelve a pintar en el siguiente fotograma y puede mover el scroll: se repite
+    const marco = requestAnimationFrame(colocar);
+    return () => cancelAnimationFrame(marco);
+  }, [zoom, listo]);
+
+  // Rejilla: una línea por pulso y una más marcada por compás, con su número
+  const tempo = proyecto?.tempo;
+  const desfase = audio?.desfaseInicio ?? 0;
+  const duracion = audio?.duracionSegundos ?? 0;
+  useEffect(() => {
+    const instancia = onda.current;
+    if (!listo || instancia === null || tempo === undefined || duracion <= 0) return;
+    capaRejilla.current?.remove();
+    const capa = document.createElement('div');
+    Object.assign(capa.style, {
+      position: 'absolute',
+      inset: '0',
+      pointerEvents: 'none',
+      zIndex: '4',
+    });
+
+    const ancho = instancia.getWrapper().clientWidth;
+    const pixelesCompas = (duracionCompas(tempo) / duracion) * ancho;
+    // Con poco zoom no caben todos los números: se rotula uno de cada 2, 4, 8…
+    let cadaCuantos = 1;
+    while (pixelesCompas * cadaCuantos < 28) cadaCuantos *= 2;
+    const dibujarPulsos = pixelesCompas / tempo.pulsosPorCompas >= 6;
+
+    for (const linea of lineasRejilla(duracion, tempo, desfase)) {
+      if (!linea.esCompas && !dibujarPulsos) continue;
+      const marca = document.createElement('div');
+      Object.assign(marca.style, {
+        position: 'absolute',
+        top: '0',
+        bottom: '0',
+        left: `${(linea.tiempo / duracion) * 100}%`,
+        width: '1px',
+        background: linea.esCompas ? COLORES.lineaCompas : COLORES.lineaPulso,
+      });
+      capa.append(marca);
+      if (linea.esCompas && linea.compas >= 1 && (linea.compas - 1) % cadaCuantos === 0) {
+        const numero = document.createElement('span');
+        numero.textContent = String(linea.compas);
+        Object.assign(numero.style, {
+          position: 'absolute',
+          bottom: '2px',
+          left: `calc(${(linea.tiempo / duracion) * 100}% + 3px)`,
+          fontSize: '10px',
+          color: COLORES.texto,
+          opacity: '0.6',
+          fontFamily: 'ui-monospace, monospace',
+        });
+        capa.append(numero);
+      }
+    }
+    instancia.getWrapper().append(capa);
+    capaRejilla.current = capa;
+  }, [listo, tempo, desfase, duracion, zoom]);
+
+  // Cortes como regiones. Se redibujan enteros: son pocos y así no se desincronizan
+  const cortes = proyecto?.cortes;
+  useEffect(() => {
+    const plugin = regiones.current;
+    const instancia = onda.current;
+    if (!listo || plugin === null || instancia === null || cortes === undefined) return;
+    plugin.clearRegions();
+    const pixelesPorSegundo = instancia.getWrapper().clientWidth / Math.max(duracion, 0.001);
+    cortes.forEach((corte, indice) => {
+      const elegido = corte.id === seleccionado;
+      const tono = indice % 2;
+      const region = plugin.addRegion({
+        id: corte.id,
+        start: corte.inicio,
+        end: corte.fin,
+        // Solo el corte elegido se mueve; arrastrar sobre los demás dibuja uno nuevo
+        drag: elegido,
+        resize: elegido,
+        ...((corte.fin - corte.inicio) * pixelesPorSegundo >= ANCHO_MINIMO_ETIQUETA
+          ? { content: etiquetaRegion(corte) }
+          : {}),
+        // Las etiquetas no se apilan en varias filas: con muchos cortes taparían la onda
+        avoidOverlapping: false,
+        color: corte.limpio
+          ? elegido
+            ? COLORES.limpioSeleccionado
+            : (COLORES.limpio[tono] ?? '')
+          : elegido
+            ? COLORES.normalSeleccionado
+            : (COLORES.normal[tono] ?? ''),
+      });
+      if (region.element !== null) {
+        region.element.style.borderLeft = `1px solid ${COLORES.bordeCorte}`;
+        if (elegido) {
+          region.element.style.boxShadow = `inset 0 0 0 1px ${COLORES.bordeSeleccion}`;
+          // Si se solapa con otros cortes, el elegido queda encima para poder moverlo
+          region.element.style.zIndex = '3';
+        }
+      }
+    });
+  }, [listo, cortes, seleccionado, zoom, duracion]);
+
+  // Mientras suena un corte, el cursor de la onda lo sigue y la vista viaja hasta él
+  useEffect(() => {
+    const instancia = onda.current;
+    const caja = contenedor.current;
+    if (corteSonando === null || instancia === null || caja === null) return;
+    instancia.pause();
+    const pixelesPorSegundo = (): number =>
+      instancia.getWrapper().clientWidth / Math.max(instancia.getDuration(), 0.001);
+
+    const corte = $proyecto.get()?.cortes.find((candidato) => candidato.id === corteSonando);
+    if (corte !== undefined) {
+      const px = pixelesPorSegundo();
+      const visible = caja.clientWidth;
+      const izquierda = corte.inicio * px;
+      const derecha = corte.fin * px;
+      const desplazado = instancia.getScroll();
+      if (izquierda < desplazado || derecha > desplazado + visible) {
+        // Si cabe, queda centrado; si no, se ve desde su principio
+        instancia.setScroll(
+          derecha - izquierda < visible
+            ? (izquierda + derecha) / 2 - visible / 2
+            : izquierda - visible * 0.05,
+        );
+      }
+    }
+
+    let marco = 0;
+    const seguir = (): void => {
+      const posicion = posicionReproduccion();
+      if (posicion !== null) {
+        instancia.setTime(posicion);
+        const x = posicion * pixelesPorSegundo();
+        const desplazado = instancia.getScroll();
+        if (x < desplazado || x > desplazado + caja.clientWidth) {
+          instancia.setScroll(x - caja.clientWidth * 0.1);
+        }
+      }
+      marco = requestAnimationFrame(seguir);
+    };
+    marco = requestAnimationFrame(seguir);
+    return () => cancelAnimationFrame(marco);
+  }, [corteSonando]);
+
+  // Atajos de teclado del sampler (no se activan mientras se escribe en un campo)
+  useEffect(() => {
+    const alPulsar = (evento: KeyboardEvent): void => {
+      const destino = evento.target;
+      if (esCampoDeEscritura(destino)) return;
+      const elegido = $corteSeleccionado.get();
+      const cortes = $proyecto.get()?.cortes ?? [];
+
+      if ((evento.metaKey || evento.ctrlKey) && evento.key.toLowerCase() === 'z') {
+        evento.preventDefault();
+        deshacer();
+        return;
+      }
+      // RePág / AvPág: zoom alrededor del corte elegido (o del cursor). Se puede mantener pulsada
+      if (
+        (evento.key === 'PageUp' || evento.key === 'PageDown') &&
+        !evento.metaKey &&
+        !evento.ctrlKey
+      ) {
+        evento.preventDefault();
+        const instancia = onda.current;
+        const caja = contenedor.current;
+        if (instancia === null || caja === null) return;
+        const corte = cortes.find((candidato) => candidato.id === elegido);
+        const tiempo =
+          corte === undefined ? instancia.getCurrentTime() : (corte.inicio + corte.fin) / 2;
+        ampliar(
+          evento.key === 'PageUp' ? PASO_ZOOM_TECLA : 1 / PASO_ZOOM_TECLA,
+          tiempo,
+          caja.clientWidth / 2,
+        );
+        return;
+      }
+      if (evento.metaKey || evento.ctrlKey || evento.altKey || evento.repeat) return;
+
+      switch (evento.key) {
+        case ' ': {
+          evento.preventDefault();
+          if ($corteSonando.get() !== null) {
+            detenerCorte();
+            return;
+          }
+          detener();
+          void onda.current?.playPause();
+          return;
+        }
+        case 'Escape':
+          detenerCorte();
+          onda.current?.pause();
+          return;
+        case 'l':
+        case 'L':
+          alternarBucle();
+          return;
+        case 'm':
+        case 'M':
+          alternarIman();
+          return;
+        case 'Enter':
+          // En un botón, Enter es para el botón
+          if (elegido !== null && !(destino instanceof HTMLButtonElement)) {
+            escucharCorte(elegido);
+          }
+          return;
+        case 'Delete':
+        case 'Backspace':
+          if (elegido !== null) {
+            evento.preventDefault();
+            borrarCorte(elegido);
+          }
+          return;
+        case 'ArrowLeft':
+        case 'ArrowRight': {
+          // Pasa al corte anterior o siguiente; con el bucle activo, suena al momento
+          if (cortes.length === 0) return;
+          evento.preventDefault();
+          const indice = cortes.findIndex((corte) => corte.id === elegido);
+          const siguiente =
+            evento.key === 'ArrowRight'
+              ? Math.min(cortes.length - 1, indice + 1)
+              : Math.max(0, indice === -1 ? 0 : indice - 1);
+          const corte = cortes[siguiente];
+          if (corte === undefined) return;
+          seleccionarCorte(corte.id);
+          if ($bucle.get()) escucharCorte(corte.id, true);
+          else onda.current?.setTime(corte.inicio);
+          return;
+        }
+      }
+    };
+    window.addEventListener('keydown', alPulsar);
+    return () => window.removeEventListener('keydown', alPulsar);
+  }, []);
+
+  // El margen evita que el inicio exacto de un compás cuente como el anterior por redondeo
+  const compasActual =
+    tempo === undefined ? null : Math.floor((tiempo - desfase) / duracionCompas(tempo) + 1e-6) + 1;
+
+  return (
+    <section
+      aria-label="Forma de onda"
+      className={`${clasePanel} ${audio === undefined ? 'hidden' : ''}`}
+    >
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <button
+            type="button"
+            className={claseBoton}
+            disabled={!listo}
+            onClick={() => {
+              detener();
+              void onda.current?.playPause();
+            }}
+          >
+            {sonando ? 'Pausa' : 'Reproducir'}
+          </button>
+          <button
+            type="button"
+            aria-pressed={bucle}
+            className={`${claseBoton} ${bucle ? '!border-acento !bg-acento/20 !text-acento-claro' : ''}`}
+            onClick={alternarBucle}
+            title="Con el bucle activo, cada corte que elijas suena en bucle (tecla L)"
+          >
+            Bucle {bucle ? 'activado' : 'desactivado'}
+          </button>
+          {corteSonando !== null && (
+            <button type="button" className={claseBoton} onClick={detenerCorte}>
+              Parar corte
+            </button>
+          )}
+          <span className="font-mono text-sm" aria-live="off">
+            {formatearPreciso(tiempo)}
+            {compasActual !== null && compasActual >= 1 && (
+              <span className="text-texto-suave"> · compás {compasActual}</span>
+            )}
+          </span>
+        </div>
+        <label className="flex items-center gap-2 text-sm text-texto-suave">
+          Zoom
+          <input
+            type="range"
+            min={0}
+            max={ZOOM_MAXIMO}
+            step={1}
+            value={zoom}
+            onChange={(evento) => setZoom(Number(evento.target.value))}
+            title="También con la rueda del ratón o RePág / AvPág"
+            className="w-40 accent-acento"
+          />
+        </label>
+      </div>
+
+      <div ref={contenedor} className="rounded-md bg-fondo" />
+
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-texto-suave">
+        <span className="flex items-center gap-1.5">
+          <span aria-hidden="true" className="size-2.5 rounded-sm bg-salvia" />
+          Tramo limpio (un solo instrumento)
+        </span>
+        <span>
+          Clic: elegir corte · Doble clic o Enter: escucharlo · Arrastrar: nuevo corte · Rueda o
+          RePág/AvPág: zoom · ← →: anterior o siguiente · L: bucle · Supr: borrar · ⌘/Ctrl+Z:
+          deshacer · Espacio: todo el audio
+        </span>
+      </div>
+    </section>
+  );
+};

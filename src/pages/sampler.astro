@@ -1,0 +1,46 @@
+---
+import Base from '@/layouts/Base.astro';
+import { Mensaje } from '@/componentes/Mensaje';
+import { ControlesRejilla } from '@/componentes/sampler/ControlesRejilla';
+import { FormaOnda } from '@/componentes/sampler/FormaOnda';
+import { ListaCortes } from '@/componentes/sampler/ListaCortes';
+import { ZonaCarga } from '@/componentes/sampler/ZonaCarga';
+---
+
+<Base titulo="Diggin' · Sampler">
+  <main class="mx-auto max-w-7xl space-y-6 px-4 py-8">
+    <header class="flex flex-wrap items-end justify-between gap-3">
+      <div>
+        <h1 class="text-3xl font-bold tracking-tight">
+          Diggin<span class="text-acento">'</span>
+          <span class="font-normal text-texto-suave">· Sampler</span>
+        </h1>
+        <p class="mt-1 text-sm text-texto-suave">
+          Trae el audio de Gemini, córtalo al compás y llévatelo a tu DAW.
+        </p>
+      </div>
+      <nav aria-label="Secciones">
+        <a
+          href="/"
+          class="rounded-md border border-borde-fuerte bg-superficie px-3 py-1.5 text-sm font-medium text-texto transition-colors hover:bg-superficie-alta"
+        >
+          ← Generador
+        </a>
+      </nav>
+    </header>
+
+    <!-- Estas islas usan el audio del navegador (Web Audio, wavesurfer): no se renderizan en el servidor -->
+    <ZonaCarga client:only="react">
+      <p
+        slot="fallback"
+        class="rounded-xl border border-borde bg-panel p-5 text-sm text-texto-suave"
+      >
+        Cargando el sampler…
+      </p>
+    </ZonaCarga>
+    <ControlesRejilla client:only="react" />
+    <FormaOnda client:only="react" />
+    <ListaCortes client:only="react" />
+    <Mensaje client:only="react" />
+  </main>
+</Base>

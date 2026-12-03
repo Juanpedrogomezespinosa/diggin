@@ -1,0 +1,229 @@
+import { useStore } from '@nanostores/react';
+import { useEffect, useRef, useState } from 'react';
+import { claseBoton, claseInput, clasePanel } from '@/componentes/ui/clases';
+import {
+  DIVISIONES_TROCEO,
+  ETIQUETAS_DIVISION,
+  type Division,
+} from '@/lib/audio/cortesAutomaticos';
+import type { Corte, Tempo } from '@/lib/proyecto/formato';
+import {
+  $bucle,
+  $corteSeleccionado,
+  $corteSonando,
+  $proyecto,
+  borrarCorte,
+  detenerCorte,
+  escucharCorte,
+  exportarCorte,
+  exportarTodos,
+  renombrarCorte,
+  seleccionarCorte,
+  trocear,
+} from '@/stores/sampler';
+
+const claseBotonPequeno = `${claseBoton} !px-2 !py-1 !text-xs`;
+
+/** Duración en lenguaje musical cuando cae en la rejilla (1/16, 1 compás…); si no, en segundos. */
+const duracionMusical = (corte: Corte, tempo: Tempo): string => {
+  const pulsos = ((corte.fin - corte.inicio) * tempo.bpm) / 60;
+  const exacto = (valor: number): boolean => Math.abs(pulsos - valor) < 0.02;
+  if (exacto(0.25)) return '1/16';
+  if (exacto(0.5)) return '1/8';
+  if (exacto(1)) return '1 pulso';
+  if (exacto(2)) return '2 pulsos';
+  const compases = pulsos / tempo.pulsosPorCompas;
+  const redondeo = Math.round(compases);
+  // Se compara el redondeo: 0,9999999 compases por coma flotante también es 1 compás
+  if (Math.abs(compases - redondeo) < 0.005 && redondeo >= 1) {
+    return redondeo === 1 ? '1 compás' : `${redondeo} compases`;
+  }
+  return `${(corte.fin - corte.inicio).toFixed(2)} s`;
+};
+
+type PropsFila = {
+  corte: Corte;
+  numero: number;
+  tempo: Tempo;
+  elegido: boolean;
+  sonando: boolean;
+};
+
+const Fila = ({ corte, numero, tempo, elegido, sonando }: PropsFila) => {
+  const [editando, setEditando] = useState(false);
+  const [nombre, setNombre] = useState(corte.nombre);
+  const fila = useRef<HTMLLIElement>(null);
+
+  // Al elegir un corte desde la onda o con las flechas, la lista lo muestra.
+  // Se desplaza solo la lista: scrollIntoView movería también la página entera
+  useEffect(() => {
+    const elemento = fila.current;
+    const lista = elemento?.parentElement;
+    if (!elegido || elemento === null || lista === null || lista === undefined) return;
+    // La lista es "relative": offsetTop se mide desde ella
+    const arriba = elemento.offsetTop;
+    const abajo = arriba + elemento.offsetHeight;
+    if (arriba < lista.scrollTop) lista.scrollTop = arriba;
+    else if (abajo > lista.scrollTop + lista.clientHeight) {
+      lista.scrollTop = abajo - lista.clientHeight;
+    }
+  }, [elegido]);
+
+  const guardarNombre = (): void => {
+    setEditando(false);
+    if (nombre.trim() !== corte.nombre) renombrarCorte(corte.id, nombre);
+    else setNombre(corte.nombre);
+  };
+
+  return (
+    <li
+      ref={fila}
+      onClick={() => seleccionarCorte(corte.id)}
+      className={`flex flex-wrap items-center gap-2 rounded-md border px-2 py-1.5 ${
+        elegido ? 'border-acento bg-acento/10' : 'border-transparent hover:bg-superficie'
+      }`}
+    >
+      <span className="w-8 text-right font-mono text-xs text-texto-suave">{numero}</span>
+      <span
+        aria-label={corte.limpio ? 'Tramo limpio' : undefined}
+        className={`size-2.5 shrink-0 rounded-sm ${corte.limpio ? 'bg-salvia' : 'bg-superficie-alta'}`}
+      />
+      <div className="min-w-40 flex-1">
+        {editando ? (
+          <input
+            autoFocus
+            aria-label="Nombre del corte"
+            value={nombre}
+            maxLength={80}
+            onChange={(evento) => setNombre(evento.target.value)}
+            onBlur={guardarNombre}
+            onKeyDown={(evento) => {
+              if (evento.key === 'Enter') guardarNombre();
+              if (evento.key === 'Escape') {
+                setNombre(corte.nombre);
+                setEditando(false);
+              }
+            }}
+            className={`${claseInput} !py-0.5`}
+          />
+        ) : (
+          <button
+            type="button"
+            className="truncate text-left text-sm"
+            title="Doble clic para renombrar"
+            onDoubleClick={() => {
+              setNombre(corte.nombre);
+              setEditando(true);
+            }}
+          >
+            {corte.nombre}
+          </button>
+        )}
+      </div>
+      <span className="w-20 font-mono text-xs text-texto-suave">{corte.inicio.toFixed(3)} s</span>
+      <span className="w-20 text-xs text-texto-suave">{duracionMusical(corte, tempo)}</span>
+      <div className="flex items-center gap-1" onClick={(evento) => evento.stopPropagation()}>
+        <button
+          type="button"
+          className={claseBotonPequeno}
+          aria-label={sonando ? `Parar ${corte.nombre}` : `Escuchar ${corte.nombre}`}
+          onClick={() => {
+            seleccionarCorte(corte.id);
+            if (sonando) detenerCorte();
+            else escucharCorte(corte.id);
+          }}
+        >
+          {sonando ? 'Parar' : 'Escuchar'}
+        </button>
+        <label className="sr-only" htmlFor={`trocear-${corte.id}`}>
+          Trocear {corte.nombre}
+        </label>
+        <select
+          id={`trocear-${corte.id}`}
+          value=""
+          onChange={(evento) => {
+            const division = DIVISIONES_TROCEO.find(
+              (opcion): opcion is Division => opcion === evento.target.value,
+            );
+            if (division !== undefined) trocear(corte.id, division);
+          }}
+          className={`${claseInput} !w-auto !px-2 !py-1 !text-xs`}
+        >
+          <option value="">Trocear…</option>
+          {DIVISIONES_TROCEO.map((division) => (
+            <option key={division} value={division}>
+              en {ETIQUETAS_DIVISION[division].toLowerCase()}
+            </option>
+          ))}
+        </select>
+        <button
+          type="button"
+          className={claseBotonPequeno}
+          aria-label={`Exportar ${corte.nombre} a WAV`}
+          onClick={() => exportarCorte(corte.id)}
+        >
+          WAV
+        </button>
+        <button
+          type="button"
+          className={claseBotonPequeno}
+          aria-label={`Borrar ${corte.nombre}`}
+          onClick={() => borrarCorte(corte.id)}
+        >
+          Borrar
+        </button>
+      </div>
+    </li>
+  );
+};
+
+/** Lista de cortes: escuchar, renombrar, trocear, exportar y borrar. */
+export const ListaCortes = () => {
+  const proyecto = useStore($proyecto);
+  const seleccionado = useStore($corteSeleccionado);
+  const sonando = useStore($corteSonando);
+  const bucle = useStore($bucle);
+  if (proyecto === null || proyecto.audios.length === 0) return null;
+  const { cortes, tempo } = proyecto;
+
+  return (
+    <section aria-labelledby="titulo-cortes" className={clasePanel}>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 id="titulo-cortes" className="text-lg font-semibold">
+          Cortes <span className="text-sm font-normal text-texto-suave">({cortes.length})</span>
+        </h2>
+        <div className="flex items-center gap-3">
+          <span className="text-xs text-texto-suave">
+            {bucle ? 'Escuchar: en bucle' : 'Escuchar: una vez'}
+          </span>
+          <button
+            type="button"
+            className={claseBoton}
+            disabled={cortes.length === 0}
+            onClick={exportarTodos}
+          >
+            Exportar todos (ZIP)
+          </button>
+        </div>
+      </div>
+      {cortes.length === 0 ? (
+        <p className="text-sm text-texto-suave">
+          Todavía no hay cortes. Usa "Cortar todo", "Sorpresa" o arrastra sobre la onda.
+        </p>
+      ) : (
+        <ul className="relative max-h-96 space-y-0.5 overflow-y-auto pr-1">
+          {cortes.map((corte, indice) => (
+            <Fila
+              key={corte.id}
+              corte={corte}
+              numero={indice + 1}
+              tempo={tempo}
+              elegido={corte.id === seleccionado}
+              sonando={corte.id === sonando}
+            />
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+};

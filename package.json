@@ -20,10 +20,12 @@
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "astro": "^7.4.13",
+    "fflate": "^0.8.3",
     "nanostores": "^1.5.5",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "tailwindcss": "^4.3.5"
+    "tailwindcss": "^4.3.5",
+    "wavesurfer.js": "^8.1.1"
   },
   "devDependencies": {
     "@astrojs/check": "^0.9.12",

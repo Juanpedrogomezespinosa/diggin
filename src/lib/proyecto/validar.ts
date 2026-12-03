@@ -1,0 +1,165 @@
+import { normalizarFiltros } from '@/lib/almacenamiento';
+import {
+  BPM_POR_DEFECTO,
+  BPM_SAMPLER_MAXIMO,
+  BPM_SAMPLER_MINIMO,
+  CARPETA_AUDIO,
+  FORMATO_PROYECTO,
+  ORIGENES_AUDIO,
+  ORIGENES_CORTE,
+  PULSOS_POR_DEFECTO,
+  VERSION_PROYECTO,
+  type AudioProyecto,
+  type Corte,
+  type DatosDiggin,
+  type Proyecto,
+  type Tempo,
+} from '@/lib/proyecto/formato';
+
+export type ResultadoValidacion =
+  { valido: true; proyecto: Proyecto; avisos: string[] } | { valido: false; error: string };
+
+const esObjeto = (valor: unknown): valor is Record<string, unknown> =>
+  typeof valor === 'object' && valor !== null && !Array.isArray(valor);
+
+const esNumero = (valor: unknown): valor is number =>
+  typeof valor === 'number' && Number.isFinite(valor);
+
+const texto = (valor: unknown, porDefecto: string): string =>
+  typeof valor === 'string' ? valor : porDefecto;
+
+const fecha = (valor: unknown, porDefecto: string): string =>
+  typeof valor === 'string' && !Number.isNaN(Date.parse(valor)) ? valor : porDefecto;
+
+const opcion = <T extends string>(opciones: readonly T[], valor: unknown, porDefecto: T): T =>
+  typeof valor === 'string' && (opciones as readonly string[]).includes(valor)
+    ? (valor as T)
+    : porDefecto;
+
+const lista = (valor: unknown): unknown[] => (Array.isArray(valor) ? (valor as unknown[]) : []);
+
+const validarDiggin = (valor: unknown): DatosDiggin | null => {
+  if (!esObjeto(valor) || typeof valor['prompt'] !== 'string') return null;
+  const idHistorial = valor['idHistorial'];
+  return {
+    idHistorial: typeof idHistorial === 'string' ? idHistorial : null,
+    prompt: valor['prompt'],
+    filtros: normalizarFiltros(valor['filtros']),
+  };
+};
+
+const validarTempo = (valor: unknown): Tempo => {
+  const o = esObjeto(valor) ? valor : {};
+  const bpm = o['bpm'];
+  const pulsos = o['pulsosPorCompas'];
+  return {
+    bpm:
+      esNumero(bpm) && bpm >= BPM_SAMPLER_MINIMO && bpm <= BPM_SAMPLER_MAXIMO
+        ? bpm
+        : BPM_POR_DEFECTO,
+    pulsosPorCompas:
+      esNumero(pulsos) && Number.isInteger(pulsos) && pulsos >= 1 && pulsos <= 16
+        ? pulsos
+        : PULSOS_POR_DEFECTO,
+  };
+};
+
+const validarAudio = (valor: unknown): AudioProyecto | null => {
+  if (!esObjeto(valor)) return null;
+  const { id, archivo, duracionSegundos, desfaseInicio } = valor;
+  if (typeof id !== 'string' || id.length === 0) return null;
+  if (typeof archivo !== 'string' || !archivo.startsWith(CARPETA_AUDIO)) return null;
+  // Evita rutas que intenten salir de la carpeta de audio
+  if (archivo.includes('..')) return null;
+  return {
+    id,
+    archivo,
+    tipo: texto(valor['tipo'], ''),
+    nombreOriginal: texto(valor['nombreOriginal'], archivo.slice(CARPETA_AUDIO.length)),
+    origen: opcion(ORIGENES_AUDIO, valor['origen'], 'importado'),
+    duracionSegundos: esNumero(duracionSegundos) && duracionSegundos > 0 ? duracionSegundos : 0,
+    desfaseInicio: esNumero(desfaseInicio) && desfaseInicio >= 0 ? desfaseInicio : 0,
+  };
+};
+
+const validarCorte = (valor: unknown, idsAudio: ReadonlySet<string>): Corte | null => {
+  if (!esObjeto(valor)) return null;
+  const { id, audio, inicio, fin } = valor;
+  if (typeof id !== 'string' || typeof audio !== 'string' || !idsAudio.has(audio)) return null;
+  if (!esNumero(inicio) || !esNumero(fin) || inicio < 0 || fin <= inicio) return null;
+  return {
+    id,
+    audio,
+    nombre: texto(valor['nombre'], 'Corte'),
+    inicio,
+    fin,
+    origen: opcion(ORIGENES_CORTE, valor['origen'], 'manual'),
+    limpio: valor['limpio'] === true,
+  };
+};
+
+/**
+ * Convierte el contenido de un proyecto.json en un Proyecto válido.
+ * Lo que esté dañado se descarta o se sustituye por un valor por defecto, y se avisa.
+ * Solo falla si el archivo no es un proyecto de Diggin'.
+ */
+export const validarProyecto = (valor: unknown): ResultadoValidacion => {
+  if (!esObjeto(valor) || valor['formato'] !== FORMATO_PROYECTO) {
+    return { valido: false, error: "El archivo no es un proyecto de Diggin'." };
+  }
+
+  const avisos: string[] = [];
+  const version = valor['version'];
+  if (esNumero(version) && version > VERSION_PROYECTO) {
+    avisos.push(
+      "El proyecto se creó con una versión más nueva de Diggin'. Puede que falten datos.",
+    );
+  }
+
+  const ahora = new Date().toISOString();
+  const audiosLeidos = lista(valor['audios']);
+  const audios = audiosLeidos
+    .map(validarAudio)
+    .filter((audio): audio is AudioProyecto => audio !== null);
+  // Un id repetido haría ambiguos los cortes: se queda el primero
+  const audiosUnicos = audios.filter(
+    (audio, indice) => audios.findIndex((otro) => otro.id === audio.id) === indice,
+  );
+  if (audiosUnicos.length < audiosLeidos.length) {
+    avisos.push(
+      `Se han descartado ${audiosLeidos.length - audiosUnicos.length} audios con datos dañados.`,
+    );
+  }
+
+  const idsAudio = new Set(audiosUnicos.map((audio) => audio.id));
+  const cortesLeidos = lista(valor['cortes']);
+  const cortes = cortesLeidos
+    .map((corte) => validarCorte(corte, idsAudio))
+    .filter((corte): corte is Corte => corte !== null);
+  if (cortes.length < cortesLeidos.length) {
+    avisos.push(
+      `Se han descartado ${cortesLeidos.length - cortes.length} cortes con datos dañados.`,
+    );
+  }
+
+  const creadoEn = fecha(valor['creadoEn'], ahora);
+  return {
+    valido: true,
+    avisos,
+    proyecto: {
+      formato: FORMATO_PROYECTO,
+      version: VERSION_PROYECTO,
+      nombre: texto(valor['nombre'], 'Proyecto sin nombre').trim() || 'Proyecto sin nombre',
+      creadoEn,
+      modificadoEn: fecha(valor['modificadoEn'], creadoEn),
+      diggin: validarDiggin(valor['diggin']),
+      tempo: validarTempo(valor['tempo']),
+      audios: audiosUnicos,
+      cortes,
+      pads: lista(valor['pads']),
+      patrones: lista(valor['patrones']),
+      mezclador: valor['mezclador'] ?? null,
+      pistas: lista(valor['pistas']),
+    },
+  };
+};
