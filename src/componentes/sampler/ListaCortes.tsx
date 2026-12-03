@@ -12,12 +12,19 @@ import {
   $bucle,
   $corteSeleccionado,
   $corteSonando,
+  $cortesMarcados,
   $proyecto,
+  alternarMarca,
+  alternarMarcarTodos,
   borrarCorte,
+  borrarMarcados,
+  borrarTodos,
   detenerCorte,
   escucharCorte,
   exportarCorte,
-  exportarTodos,
+  exportarCortes,
+  marcarRango,
+  quitarMarcas,
   rejillaDe,
   renombrarCorte,
   seleccionarCorte,
@@ -49,9 +56,10 @@ type PropsFila = {
   rejilla: Rejilla;
   elegido: boolean;
   sonando: boolean;
+  marcado: boolean;
 };
 
-const Fila = ({ corte, numero, rejilla, elegido, sonando }: PropsFila) => {
+const Fila = ({ corte, numero, rejilla, elegido, sonando, marcado }: PropsFila) => {
   const [editando, setEditando] = useState(false);
   const [nombre, setNombre] = useState(corte.nombre);
   const fila = useRef<HTMLLIElement>(null);
@@ -82,9 +90,26 @@ const Fila = ({ corte, numero, rejilla, elegido, sonando }: PropsFila) => {
       ref={fila}
       onClick={() => seleccionarCorte(corte.id)}
       className={`flex flex-wrap items-center gap-2 rounded-md border px-2 py-1.5 ${
-        elegido ? 'border-acento bg-acento/10' : 'border-transparent hover:bg-superficie'
+        elegido
+          ? 'border-acento bg-acento/10'
+          : marcado
+            ? 'border-transparent bg-superficie-alta/60'
+            : 'border-transparent hover:bg-superficie'
       }`}
     >
+      <input
+        type="checkbox"
+        checked={marcado}
+        readOnly
+        aria-label={`Marcar ${corte.nombre}`}
+        title="Marcar · Mayús + clic: marcar un rango"
+        onClick={(evento) => {
+          evento.stopPropagation();
+          if (evento.shiftKey) marcarRango(corte.id);
+          else alternarMarca(corte.id);
+        }}
+        className="size-4 shrink-0 cursor-pointer accent-acento"
+      />
       <span className="w-8 text-right font-mono text-xs text-texto-suave">{numero}</span>
       <span
         aria-label={corte.limpio ? 'Tramo limpio' : undefined}
@@ -185,16 +210,38 @@ export const ListaCortes = () => {
   const seleccionado = useStore($corteSeleccionado);
   const sonando = useStore($corteSonando);
   const bucle = useStore($bucle);
+  const marcados = useStore($cortesMarcados);
+  const casillaTodos = useRef<HTMLInputElement>(null);
   const rejilla = rejillaDe(proyecto);
+  const total = proyecto?.cortes.length ?? 0;
+  const cuantosMarcados = marcados.size;
+  // A medias: ni todos ni ninguno
+  useEffect(() => {
+    if (casillaTodos.current !== null) {
+      casillaTodos.current.indeterminate = cuantosMarcados > 0 && cuantosMarcados < total;
+    }
+  }, [cuantosMarcados, total]);
   if (proyecto === null || rejilla === null) return null;
   const { cortes } = proyecto;
 
   return (
     <section aria-labelledby="titulo-cortes" className={clasePanel}>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 id="titulo-cortes" className="text-lg font-semibold">
-          Cortes <span className="text-sm font-normal text-texto-suave">({cortes.length})</span>
-        </h2>
+        <div className="flex items-center gap-3">
+          <input
+            ref={casillaTodos}
+            type="checkbox"
+            checked={total > 0 && cuantosMarcados === total}
+            disabled={total === 0}
+            onChange={alternarMarcarTodos}
+            aria-label="Marcar todos los cortes"
+            title="Marcar todos (⌘A)"
+            className="ml-2 size-4 cursor-pointer accent-acento disabled:cursor-not-allowed"
+          />
+          <h2 id="titulo-cortes" className="text-lg font-semibold">
+            Cortes <span className="text-sm font-normal text-texto-suave">({cortes.length})</span>
+          </h2>
+        </div>
         <div className="flex items-center gap-3">
           <span className="text-xs text-texto-suave">
             {bucle ? 'Escuchar: en bucle' : 'Escuchar: una vez'}
@@ -203,12 +250,49 @@ export const ListaCortes = () => {
             type="button"
             className={claseBoton}
             disabled={cortes.length === 0}
-            onClick={exportarTodos}
+            onClick={() => exportarCortes(false)}
           >
             Exportar todos (ZIP)
           </button>
+          <button
+            type="button"
+            className={claseBoton}
+            disabled={cortes.length === 0}
+            onClick={borrarTodos}
+            title="Se puede deshacer con ⌘Z"
+          >
+            Eliminar todos
+          </button>
         </div>
       </div>
+      {cuantosMarcados > 0 && (
+        <div
+          role="region"
+          aria-label="Cortes marcados"
+          className="flex flex-wrap items-center gap-2 rounded-md border border-acento/40 bg-acento/10 px-3 py-2"
+        >
+          <span className="text-sm">
+            {cuantosMarcados} {cuantosMarcados === 1 ? 'marcado' : 'marcados'}
+          </span>
+          <button type="button" className={claseBotonPequeno} onClick={() => exportarCortes(true)}>
+            Exportar marcados (ZIP)
+          </button>
+          <button
+            type="button"
+            className={claseBotonPequeno}
+            onClick={borrarMarcados}
+            title="Mayús + Supr · Se puede deshacer con ⌘Z"
+          >
+            Borrar marcados
+          </button>
+          <button type="button" className={claseBotonPequeno} onClick={quitarMarcas}>
+            Quitar selección
+          </button>
+          <span className="text-xs text-texto-suave">
+            X: marcar el elegido · Mayús + clic: rango · ⌘A: todos
+          </span>
+        </div>
+      )}
       {cortes.length === 0 ? (
         <p className="text-sm text-texto-suave">
           Todavía no hay cortes. Usa "Cortar todo", "Sorpresa" o arrastra sobre la onda.
@@ -223,6 +307,7 @@ export const ListaCortes = () => {
               rejilla={rejilla}
               elegido={corte.id === seleccionado}
               sonando={corte.id === sonando}
+              marcado={marcados.has(corte.id)}
             />
           ))}
         </ul>

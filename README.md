@@ -105,13 +105,14 @@ En [`/sampler`](https://diggin-samples.vercel.app/sampler) (o con **Sampler →*
 - **Sorpresa:** 16, 32 o 64 cortes al azar (uno, dos o cuatro bancos de 16 pads). La misma semilla repite la tirada.
 - **Trocear** un corte en pulsos, corcheas o semicorcheas, desde la lista.
 - **A mano:** arrastra sobre la onda para dibujar un corte. El corte elegido se mueve y se estira por los bordes. El **imán** lo ajusta a la rejilla.
+- **Marcar varios:** con la casilla de cada fila (Mayús + clic marca un rango), con ⌘ + clic en la onda o con X. Los marcados se pueden exportar o borrar juntos. **Eliminar todos** vacía la lista.
 - Todo se puede **deshacer** (hasta 30 pasos).
 
 **Escuchar y exportar**
 
 - Con el **bucle** activado, cada corte que eliges suena en bucle. Con ← → recorres los cortes uno a uno.
 - La onda viaja hasta el corte que suena y el cursor lo sigue.
-- **WAV** exporta un corte; **Exportar todos (ZIP)** los exporta numerados. Llevan un fundido de 3 ms para que no hagan clic.
+- **WAV** exporta un corte; **Exportar todos (ZIP)** o **Exportar marcados (ZIP)** los exportan numerados. Llevan un fundido de 3 ms para que no hagan clic.
 
 **Guardar**
 
@@ -127,9 +128,12 @@ En [`/sampler`](https://diggin-samples.vercel.app/sampler) (o con **Sampler →*
 | Clic / ← →            | Elegir corte / anterior o siguiente    |
 | Enter o doble clic    | Escuchar el corte elegido              |
 | L                     | Activar o desactivar el bucle          |
-| Esc                   | Parar                                  |
+| Esc                   | Parar y quitar las marcas              |
 | Supr                  | Borrar el corte elegido                |
 | M                     | Activar o desactivar el imán           |
+| X / ⌘ + clic          | Marcar o desmarcar un corte            |
+| ⌘A                    | Marcar todos los cortes                |
+| Mayús + Supr          | Borrar los cortes marcados             |
 | Rueda o RePág / AvPág | Zoom                                   |
 | Alt + arrastrar línea | Corregir un pulso de la rejilla        |
 | ⌘Z / Ctrl+Z           | Deshacer                               |

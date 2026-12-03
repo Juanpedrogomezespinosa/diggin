@@ -11,18 +11,23 @@ import {
   $bucle,
   $corteSeleccionado,
   $corteSonando,
+  $cortesMarcados,
   $proyecto,
   alternarBucle,
   alternarIman,
+  alternarMarca,
+  alternarMarcarTodos,
   anadirCorte,
   cambiarDesfase,
   audioPrincipal,
   borrarCorte,
+  borrarMarcados,
   deshacer,
   detenerCorte,
   escucharCorte,
   moverCorte,
   moverPulso,
+  quitarMarcas,
   rejillaDe,
   seleccionarCorte,
 } from '@/stores/sampler';
@@ -47,6 +52,9 @@ const COLORES = {
   nuevo: 'rgba(227, 184, 102, 0.35)',
   bordeSeleccion: '#d97736',
   marcaInicio: '#d97736',
+  // Cortes marcados para exportar o borrar juntos: una franja arriba y un tono más claro
+  marcado: 'rgba(227, 184, 102, 0.28)',
+  franjaMarcado: '#e3b866',
 };
 
 /** Atributo que identifica la marca del compás 1 dentro del shadow DOM de wavesurfer. */
@@ -113,6 +121,7 @@ export const FormaOnda = () => {
   const seleccionado = useStore($corteSeleccionado);
   const bucle = useStore($bucle);
   const corteSonando = useStore($corteSonando);
+  const marcados = useStore($cortesMarcados);
   const contenedor = useRef<HTMLDivElement>(null);
   const onda = useRef<WaveSurfer | null>(null);
   const regiones = useRef<Regiones | null>(null);
@@ -196,6 +205,11 @@ export const FormaOnda = () => {
     plugin.on('region-clicked', (region, evento) => {
       evento.stopPropagation();
       if (Date.now() < ignorarClicHasta) return;
+      // ⌘/Ctrl + clic: marcar o desmarcar, sin elegirlo ni moverse
+      if (evento.metaKey || evento.ctrlKey) {
+        alternarMarca(region.id);
+        return;
+      }
       seleccionarCorte(region.id);
       if ($bucle.get()) escucharCorte(region.id, true);
       else instancia.setTime(region.start);
@@ -572,6 +586,7 @@ export const FormaOnda = () => {
     const pixelesPorSegundo = instancia.getWrapper().clientWidth / Math.max(duracion, 0.001);
     cortes.forEach((corte, indice) => {
       const elegido = corte.id === seleccionado;
+      const marcado = marcados.has(corte.id);
       const tono = indice % 2;
       const region = plugin.addRegion({
         id: corte.id,
@@ -591,18 +606,24 @@ export const FormaOnda = () => {
             : (COLORES.limpio[tono] ?? '')
           : elegido
             ? COLORES.normalSeleccionado
-            : (COLORES.normal[tono] ?? ''),
+            : marcado
+              ? COLORES.marcado
+              : (COLORES.normal[tono] ?? ''),
       });
       if (region.element !== null) {
         region.element.style.borderLeft = `1px solid ${COLORES.bordeCorte}`;
+        const sombras = [
+          ...(marcado ? [`inset 0 4px 0 0 ${COLORES.franjaMarcado}`] : []),
+          ...(elegido ? [`inset 0 0 0 1px ${COLORES.bordeSeleccion}`] : []),
+        ];
+        if (sombras.length > 0) region.element.style.boxShadow = sombras.join(', ');
         if (elegido) {
-          region.element.style.boxShadow = `inset 0 0 0 1px ${COLORES.bordeSeleccion}`;
           // Si se solapa con otros cortes, el elegido queda encima para poder moverlo
           region.element.style.zIndex = '3';
         }
       }
     });
-  }, [listo, cortes, seleccionado, zoom, duracion]);
+  }, [listo, cortes, seleccionado, marcados, zoom, duracion]);
 
   // Mientras suena un corte, el cursor de la onda lo sigue y la vista viaja hasta él
   useEffect(() => {
@@ -660,6 +681,23 @@ export const FormaOnda = () => {
         deshacer();
         return;
       }
+      // ⌘A: marcar todos los cortes (o ninguno, si ya lo están)
+      if ((evento.metaKey || evento.ctrlKey) && evento.key.toLowerCase() === 'a') {
+        if (cortes.length === 0) return;
+        evento.preventDefault();
+        alternarMarcarTodos();
+        return;
+      }
+      // Mayús + Supr: borrar los marcados
+      if (
+        evento.shiftKey &&
+        (evento.key === 'Delete' || evento.key === 'Backspace') &&
+        $cortesMarcados.get().size > 0
+      ) {
+        evento.preventDefault();
+        borrarMarcados();
+        return;
+      }
       // RePág / AvPág: zoom alrededor del corte elegido (o del cursor). Se puede mantener pulsada
       if (
         (evento.key === 'PageUp' || evento.key === 'PageDown') &&
@@ -700,6 +738,11 @@ export const FormaOnda = () => {
         case 'Escape':
           detenerCorte();
           onda.current?.pause();
+          quitarMarcas();
+          return;
+        case 'x':
+        case 'X':
+          if (elegido !== null) alternarMarca(elegido);
           return;
         case 'l':
         case 'L':
@@ -819,10 +862,10 @@ export const FormaOnda = () => {
           Tramo limpio (un solo instrumento)
         </span>
         <span>
-          Clic: elegir corte · Doble clic o Enter: escucharlo · Arrastrar: nuevo corte · Marca
-          naranja 1: mover el compás 1 · Alt + arrastrar una línea: corregir un pulso · Rueda o
-          RePág/AvPág: zoom · ← →: anterior o siguiente · L: bucle · Supr: borrar · ⌘/Ctrl+Z:
-          deshacer · Espacio: todo el audio · Inicio: desde el principio
+          Clic: elegir corte · ⌘/Ctrl + clic o X: marcar · Doble clic o Enter: escucharlo ·
+          Arrastrar: nuevo corte · Marca naranja 1: mover el compás 1 · Alt + arrastrar una línea:
+          corregir un pulso · Rueda o RePág/AvPág: zoom · ← →: anterior o siguiente · L: bucle ·
+          Supr: borrar · ⌘/Ctrl+Z: deshacer · Espacio: todo el audio · Inicio: desde el principio
         </span>
       </div>
     </section>

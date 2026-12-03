@@ -90,6 +90,12 @@ export const $estadoCarga = atom<EstadoCarga>({ tipo: 'inactivo' });
 
 export const $corteSeleccionado = atom<string | null>(null);
 
+/**
+ * Cortes marcados para exportarlos o borrarlos juntos. Es distinto del corte elegido
+ * (el que se escucha y se edita) y no se guarda en el proyecto: dura lo que la sesión.
+ */
+export const $cortesMarcados = atom<ReadonlySet<string>>(new Set());
+
 export type Iman = { activo: boolean; resolucion: ResolucionIman };
 export const $iman = atom<Iman>({ activo: true, resolucion: 'pulso' });
 
@@ -175,6 +181,13 @@ const ponerCortes = (cortes: Corte[], modo: ModoCortes | null): void => {
   const seleccionado = $corteSeleccionado.get();
   if (seleccionado !== null && !cortes.some((corte) => corte.id === seleccionado)) {
     $corteSeleccionado.set(null);
+  }
+  // Los marcados que ya no existen se olvidan
+  const marcados = $cortesMarcados.get();
+  if (marcados.size > 0) {
+    const ids = new Set(cortes.map((corte) => corte.id));
+    const quedan = [...marcados].filter((id) => ids.has(id));
+    if (quedan.length !== marcados.size) $cortesMarcados.set(new Set(quedan));
   }
 };
 
@@ -278,6 +291,7 @@ const reiniciarEdicion = (): void => {
   detenerCorte();
   $modoCortes.set(null);
   $corteSeleccionado.set(null);
+  $cortesMarcados.set(new Set());
   $pilaDeshacer.set([]);
 };
 
@@ -982,6 +996,71 @@ export const borrarCorte = (id: string): void => {
   cambiarCortesAMano((cortes) => cortes.filter((corte) => corte.id !== id));
 };
 
+// --- Marcar varios cortes ---
+
+/** Último corte marcado o desmarcado: el punto de partida de Mayús + clic. */
+let ultimoMarcado: string | null = null;
+
+/** Marca o desmarca un corte. */
+export const alternarMarca = (id: string): void => {
+  const marcados = new Set($cortesMarcados.get());
+  if (marcados.has(id)) marcados.delete(id);
+  else marcados.add(id);
+  $cortesMarcados.set(marcados);
+  ultimoMarcado = id;
+};
+
+/**
+ * Mayús + clic: lleva a todos los cortes entre el último tocado y este al estado que
+ * tendrá este (marcados si estaba sin marcar, y al revés).
+ */
+export const marcarRango = (id: string): void => {
+  const cortes = $proyecto.get()?.cortes ?? [];
+  const hasta = cortes.findIndex((corte) => corte.id === id);
+  const desde = cortes.findIndex((corte) => corte.id === ultimoMarcado);
+  if (hasta === -1 || desde === -1) {
+    alternarMarca(id);
+    return;
+  }
+  const marcar = !$cortesMarcados.get().has(id);
+  const marcados = new Set($cortesMarcados.get());
+  for (const corte of cortes.slice(Math.min(desde, hasta), Math.max(desde, hasta) + 1)) {
+    if (marcar) marcados.add(corte.id);
+    else marcados.delete(corte.id);
+  }
+  $cortesMarcados.set(marcados);
+  ultimoMarcado = id;
+};
+
+/** Marca todos los cortes o, si ya lo están todos, ninguno. */
+export const alternarMarcarTodos = (): void => {
+  const cortes = $proyecto.get()?.cortes ?? [];
+  const todos = cortes.length > 0 && cortes.every((corte) => $cortesMarcados.get().has(corte.id));
+  $cortesMarcados.set(todos ? new Set() : new Set(cortes.map((corte) => corte.id)));
+};
+
+export const quitarMarcas = (): void => {
+  $cortesMarcados.set(new Set());
+};
+
+/** Borra los cortes marcados. Se puede deshacer. */
+export const borrarMarcados = (): void => {
+  const marcados = $cortesMarcados.get();
+  if (marcados.size === 0) return;
+  const sonando = $corteSonando.get();
+  if (sonando !== null && marcados.has(sonando)) detenerCorte();
+  cambiarCortesAMano((cortes) => cortes.filter((corte) => !marcados.has(corte.id)));
+  $cortesMarcados.set(new Set());
+};
+
+/** Borra todos los cortes. Se puede deshacer. */
+export const borrarTodos = (): void => {
+  if (($proyecto.get()?.cortes.length ?? 0) === 0) return;
+  detenerCorte();
+  cambiarCortesAMano(() => []);
+  $cortesMarcados.set(new Set());
+};
+
 /** Divide un corte en trozos de una división (por ejemplo, un compás en 16 semicorcheas). */
 export const trocear = (id: string, division: Division): void => {
   const proyecto = $proyecto.get();
@@ -1044,13 +1123,19 @@ export const exportarCorte = (id: string): void => {
   if (wav !== null) descargarArchivo(wav, nombreArchivoSeguro(corte.nombre, 'wav'));
 };
 
-/** Exporta todos los cortes como WAV dentro de un ZIP, numerados en orden. */
-export const exportarTodos = (): void => {
+/**
+ * Exporta cortes como WAV dentro de un ZIP: todos o solo los marcados. Llevan el mismo
+ * número que en la lista, para encontrarlos.
+ */
+export const exportarCortes = (soloMarcados: boolean): void => {
   const proyecto = $proyecto.get();
   if (proyecto === null || proyecto.cortes.length === 0) return;
+  const marcados = $cortesMarcados.get();
+  if (soloMarcados && marcados.size === 0) return;
   const digitos = String(proyecto.cortes.length).length;
   const contenido: Zippable = {};
   proyecto.cortes.forEach((corte, indice) => {
+    if (soloMarcados && !marcados.has(corte.id)) return;
     const buffer = obtenerDecodificado(corte.audio);
     if (buffer === undefined) return;
     const numero = String(indice + 1).padStart(digitos, '0');
@@ -1060,12 +1145,16 @@ export const exportarTodos = (): void => {
       { level: 0 },
     ];
   });
+  const sigueMusica = audioPrincipal(proyecto)?.rejilla === 'musica';
   contenido['LEEME.txt'] = strToU8(
-    `Cortes de "${proyecto.nombre}" exportados con Diggin'.\nTempo: ${proyecto.tempo.bpm} BPM.\n`,
+    `Cortes de "${proyecto.nombre}" exportados con Diggin'.\n` +
+      `Tempo${sigueMusica ? ' medio' : ''}: ${proyecto.tempo.bpm} BPM.\n`,
   );
   const zip = zipSync(contenido);
   descargarArchivo(
     new Blob([zip], { type: 'application/zip' }),
-    nombreArchivoSeguro(`${proyecto.nombre} - cortes`, 'zip'),
+    nombreArchivoSeguro(`${proyecto.nombre} - ${soloMarcados ? 'marcados' : 'cortes'}`, 'zip'),
   );
 };
+
+export const exportarTodos = (): void => exportarCortes(false);
