@@ -34,6 +34,7 @@ import {
   recortarAlCorteElegido,
   recortarAudio,
   exportarRecorte,
+  editarEnEditor,
   rejillaDe,
   zonaDe,
   seleccionarCorte,
@@ -1074,6 +1075,15 @@ export const FormaOnda = () => {
         <span className="text-xs text-texto-suave">
           o arrastra los tiradores [ ] de abajo de la onda
         </span>
+        <button
+          type="button"
+          className={`${claseBoton} ml-auto !px-2 !py-1 !text-xs`}
+          disabled={!listo}
+          onClick={() => void editarEnEditor(null)}
+          title="Abre el editor con este audio (o la parte recortada), tal como suena"
+        >
+          Editar en el editor →
+        </button>
       </div>
 
       <div ref={contenedor} className="rounded-md bg-fondo" />
