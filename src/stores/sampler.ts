@@ -46,7 +46,9 @@ import {
   guardarProyecto,
   leerProyecto,
   listarProyectos,
+  guardarTraspaso,
   pedirPersistencia,
+  recogerTraspaso,
   renombrarProyectoGuardado,
   type ResumenProyecto,
 } from '@/lib/proyecto/almacen';
@@ -535,6 +537,21 @@ export const arrancarSampler = async (): Promise<void> => {
   await refrescarProyectos();
   await recuperarCopiaSalida();
   const parametros = new URLSearchParams(window.location.search);
+  // Audio que llega del editor ("Enviar al sampler"): proyecto nuevo con él
+  const idTraspaso = parametros.get('traspaso');
+  if (idTraspaso !== null) {
+    window.history.replaceState(null, '', window.location.pathname);
+    const traspaso = await recogerTraspaso(idTraspaso).catch(() => null);
+    if (traspaso !== null) {
+      $proyecto.set(null);
+      $idProyecto.set(null);
+      await cargarAudio(
+        new File([traspaso.archivo], `${traspaso.nombre}.wav`, { type: 'audio/wav' }),
+      );
+      return;
+    }
+    mostrarMensaje('No ha llegado el audio del editor. Vuelve a enviarlo desde allí.');
+  }
   const idHistorial = parametros.get('historial');
   if (idHistorial !== null) {
     // Se quita de la URL para que al recargar se abra el proyecto y no uno vacío
@@ -1484,3 +1501,32 @@ export const exportarCortes = async (soloMarcados: boolean): Promise<void> => {
 };
 
 export const exportarTodos = (): Promise<void> => exportarCortes(false);
+
+// --- Editor ---
+
+/**
+ * Abre el editor con el audio de un corte o, sin corte, con la parte recortada del audio.
+ * Va tal como suena (con el tempo y el tono del proyecto). El proyecto queda guardado.
+ */
+export const editarEnEditor = async (idCorte: string | null): Promise<void> => {
+  const proyecto = $proyecto.get();
+  const audio = audioPrincipal(proyecto);
+  if (proyecto === null || audio === undefined) return;
+  const corte =
+    idCorte === null ? undefined : proyecto.cortes.find((candidato) => candidato.id === idCorte);
+  if (idCorte !== null && corte === undefined) return;
+  const { inicio, fin } = corte ?? zonaDe(audio);
+  const wav = await wavDeTramo(corte?.audio ?? audio.id, inicio, fin);
+  if (wav === null) return;
+  detenerCorte();
+  try {
+    await guardarAhora();
+    const id = await guardarTraspaso({
+      nombre: corte === undefined ? proyecto.nombre : `${proyecto.nombre} - ${corte.nombre}`,
+      archivo: new Blob([wav], { type: 'audio/wav' }),
+    });
+    window.location.href = `/editor?traspaso=${encodeURIComponent(id)}`;
+  } catch {
+    mostrarMensaje('No se ha podido pasar el audio al editor.');
+  }
+};

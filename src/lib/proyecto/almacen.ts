@@ -5,9 +5,14 @@ import { validarProyecto } from '@/lib/proyecto/validar';
 // aquí: admite unos 5 MB de texto y un solo audio de Gemini ya ocupa varios MB.
 
 const NOMBRE_BASE = 'diggin-sampler';
-const VERSION_BASE = 1;
+/** 2: añade las ediciones del editor y los traspasos entre el sampler y el editor. */
+const VERSION_BASE = 2;
 const ALMACEN_PROYECTOS = 'proyectos';
-const ALMACEN_AUDIOS = 'audios';
+/** Archivos de audio por id: los del sampler y los del editor (originales y grabaciones). */
+export const ALMACEN_AUDIOS = 'audios';
+export const ALMACEN_EDICIONES = 'ediciones';
+/** Audio que pasa de una página a otra ("Editar en el editor", "Enviar al sampler"). */
+export const ALMACEN_TRASPASOS = 'traspasos';
 
 /** Registro de un proyecto. El id es del almacén, no del formato .diggin. */
 type RegistroProyecto = { id: string; proyecto: Proyecto };
@@ -33,7 +38,7 @@ export type ProyectoGuardado = {
 
 let conexion: Promise<IDBDatabase> | null = null;
 
-const abrirBase = (): Promise<IDBDatabase> => {
+export const abrirBase = (): Promise<IDBDatabase> => {
   conexion ??= new Promise((resolver, rechazar) => {
     const peticion = indexedDB.open(NOMBRE_BASE, VERSION_BASE);
     peticion.onupgradeneeded = () => {
@@ -42,8 +47,22 @@ const abrirBase = (): Promise<IDBDatabase> => {
         base.createObjectStore(ALMACEN_PROYECTOS, { keyPath: 'id' });
       }
       if (!base.objectStoreNames.contains(ALMACEN_AUDIOS)) base.createObjectStore(ALMACEN_AUDIOS);
+      if (!base.objectStoreNames.contains(ALMACEN_EDICIONES)) {
+        base.createObjectStore(ALMACEN_EDICIONES, { keyPath: 'id' });
+      }
+      if (!base.objectStoreNames.contains(ALMACEN_TRASPASOS)) {
+        base.createObjectStore(ALMACEN_TRASPASOS);
+      }
     };
-    peticion.onsuccess = () => resolver(peticion.result);
+    peticion.onsuccess = () => {
+      const base = peticion.result;
+      // Si otra pestaña abre una versión nueva de la base, esta cierra la suya para no bloquearla
+      base.onversionchange = () => {
+        base.close();
+        conexion = null;
+      };
+      resolver(base);
+    };
     peticion.onerror = () => {
       conexion = null;
       rechazar(peticion.error ?? new Error('No se ha podido abrir IndexedDB'));
@@ -53,14 +72,14 @@ const abrirBase = (): Promise<IDBDatabase> => {
 };
 
 /** Convierte una petición de IndexedDB en promesa. */
-const esperar = <T>(peticion: IDBRequest<T>): Promise<T> =>
+export const esperar = <T>(peticion: IDBRequest<T>): Promise<T> =>
   new Promise((resolver, rechazar) => {
     peticion.onsuccess = () => resolver(peticion.result);
     peticion.onerror = () => rechazar(peticion.error ?? new Error('Error de IndexedDB'));
   });
 
 /** Espera a que una transacción termine de escribir. */
-const completar = (transaccion: IDBTransaction): Promise<void> =>
+export const completar = (transaccion: IDBTransaction): Promise<void> =>
   new Promise((resolver, rechazar) => {
     transaccion.oncomplete = () => resolver();
     transaccion.onerror = () => rechazar(transaccion.error ?? new Error('Error de IndexedDB'));
@@ -207,4 +226,31 @@ export const eliminarProyecto = async (id: string): Promise<void> => {
     }
   }
   await completar(transaccion);
+};
+
+// --- Traspasos entre el sampler y el editor ---
+
+export type Traspaso = { nombre: string; archivo: Blob };
+
+/** Deja un audio para que lo recoja la otra página. Devuelve su id. */
+export const guardarTraspaso = async (traspaso: Traspaso): Promise<string> => {
+  const id = crypto.randomUUID();
+  const base = await abrirBase();
+  const transaccion = base.transaction(ALMACEN_TRASPASOS, 'readwrite');
+  transaccion.objectStore(ALMACEN_TRASPASOS).put(traspaso, id);
+  await completar(transaccion);
+  return id;
+};
+
+/** Recoge un traspaso y lo borra: solo se usa una vez. null si no existe. */
+export const recogerTraspaso = async (id: string): Promise<Traspaso | null> => {
+  const base = await abrirBase();
+  const transaccion = base.transaction(ALMACEN_TRASPASOS, 'readwrite');
+  const almacen = transaccion.objectStore(ALMACEN_TRASPASOS);
+  const valor: unknown = await esperar(almacen.get(id));
+  almacen.delete(id);
+  await completar(transaccion);
+  if (typeof valor !== 'object' || valor === null) return null;
+  const { nombre, archivo } = valor as { nombre?: unknown; archivo?: unknown };
+  return typeof nombre === 'string' && archivo instanceof Blob ? { nombre, archivo } : null;
 };

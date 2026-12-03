@@ -20,6 +20,7 @@ import {
   borrarMarcados,
   borrarTodos,
   detenerCorte,
+  editarEnEditor,
   escucharCorte,
   exportarCorte,
   exportarCortes,
@@ -190,6 +191,15 @@ const Fila = ({ corte, numero, rejilla, elegido, sonando, marcado }: PropsFila) 
           onClick={() => exportarCorte(corte.id)}
         >
           WAV
+        </button>
+        <button
+          type="button"
+          className={claseBotonPequeno}
+          aria-label={`Editar ${corte.nombre} en el editor`}
+          title="Abre el editor con este corte, tal como suena"
+          onClick={() => void editarEnEditor(corte.id)}
+        >
+          Editar
         </button>
         <button
           type="button"

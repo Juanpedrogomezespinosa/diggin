@@ -13,6 +13,7 @@ Antes, el sample perfecto se buscaba en cajas de vinilos: _diggin' in the crates
 - [Qué hace](#qué-hace)
 - [Cómo usarlo](#cómo-usarlo)
 - [El sampler](#el-sampler)
+- [El editor](#el-editor)
 - [Cómo configurar Gemini](#cómo-configurar-gemini)
 - [Instalación en local](#instalación-en-local)
 - [Estructura del proyecto](#estructura-del-proyecto)
@@ -154,6 +155,36 @@ En [`/sampler`](https://diggin-samples.vercel.app/sampler) (o con **Sampler →*
 | ⌘Z / Ctrl+Z           | Deshacer                               |
 | ⌘S / Ctrl+S (⌘⇧S)     | Guardar el `.diggin` (en otro archivo) |
 
+## El editor
+
+En `/editor`, un editor de audio al estilo de Edison: abre un audio (o grábalo), edítalo y llévalo al sampler o a tu DAW.
+
+- **No destructivo:** se guarda el audio original y la lista de lo que le haces. Puedes deshacer, rehacer o volver a cualquier paso del **Historial**, aunque hayan pasado días. Si deshaces y haces algo nuevo, lo que se podía rehacer se pierde, como en cualquier editor.
+- **Edición:** arrastra sobre la onda para seleccionar; con un clic pones el cursor. Cortar, copiar, pegar (en el cursor o en lugar de la selección), borrar, recortar a la selección, silenciar e insertar silencio.
+- **Volumen:** ganancia en dB, normalizar, fundidos de entrada y salida (curva lineal, exponencial o en S) y quitar DC.
+- **Tempo y tono:** velocidad en % (o de un BPM a otro) y tono en semitonos, con el mismo motor que el sampler. "Como un vinilo" hace que el tono siga a la velocidad.
+- **Efectos:** invertir (reverse) y filtro paso bajo o paso alto de 24 dB/octava.
+- **Grabar:** desde el micrófono o una entrada de audio, sin compresión ni filtros. Sin nada abierto, crea una edición nueva; con una edición abierta, entra en el cursor o en lugar de la selección.
+- Sin selección, las operaciones van a todo el audio.
+- **Con el sampler:** en el sampler, "Editar en el editor →" (el audio o su recorte) y "Editar" en cada corte abren el editor con ese audio tal como suena. En el editor, "Enviar al sampler →" crea un proyecto nuevo del sampler con el audio (o con la selección).
+- **Exportar WAV** del audio entero o de la selección, sin fundidos añadidos.
+- Las ediciones se guardan solas en este navegador, en **Mis ediciones**.
+
+| Atajo                     | Acción                               |
+| ------------------------- | ------------------------------------ |
+| Espacio                   | Reproducir (la selección, si la hay) |
+| L                         | Bucle de la selección                |
+| ⌘X / ⌘C / ⌘V              | Cortar / copiar / pegar              |
+| Supr                      | Borrar la selección                  |
+| Mayús + Supr              | Quedarse solo con la selección       |
+| ⌘A o doble clic           | Seleccionar todo                     |
+| Mayús + clic o los bordes | Ajustar la selección                 |
+| Esc                       | Parar y quitar la selección          |
+| ⌘Z / ⌘⇧Z (Ctrl+Y)         | Deshacer / rehacer                   |
+| Inicio / Fin              | Cursor al principio / al final       |
+| Rueda                     | Zoom (con Mayús, desplazar)          |
+| + / − / 0                 | Acercar / alejar / ver todo          |
+
 ## Cómo configurar Gemini
 
 1. Abre [Gemini](https://gemini.google.com/) y, en el cuadro de texto, elige la herramienta **Música**.
@@ -208,13 +239,15 @@ src/
 │   ├── duracion.ts         # compases → segundos y formato m:ss
 │   ├── almacenamiento.ts   # lectura y validación de localStorage
 │   ├── audio/              # sampler: motor (Web Audio), rejilla, cortes automáticos, WAV
+│   ├── editor/             # editor: formato, operaciones, historial (aplicar), grabar, IndexedDB
 │   └── proyecto/           # sampler: formato .diggin, validación, ZIP, IndexedDB
 ├── stores/                 # estado compartido entre islas (nanostores)
 ├── hooks/                  # useStorePersistido (evita errores de hidratación)
 ├── componentes/            # islas: PanelFiltros, EditorSecciones, ResultadoPrompt, PanelPresets, PanelHistorial
-│   └── sampler/            # islas del sampler: ZonaCarga, ListaProyectos, ControlesRejilla, FormaOnda, ListaCortes
+│   ├── sampler/            # islas del sampler: ZonaCarga, ListaProyectos, ControlesRejilla, FormaOnda, ListaCortes
+│   └── editor/             # islas del editor: ZonaEditor, ListaEdiciones, OndaEditor, Herramientas, HistorialEdicion
 ├── layouts/Base.astro
-├── pages/                  # index.astro (generador) y sampler.astro
+├── pages/                  # index.astro (generador), sampler.astro y editor.astro
 └── estilos/global.css
 public/                     # favicon.svg, favicon.ico, apple-touch-icon.png
 ```
