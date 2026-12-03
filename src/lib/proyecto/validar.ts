@@ -14,6 +14,7 @@ import {
   type Corte,
   type DatosDiggin,
   type Proyecto,
+  type Recorte,
   type Tempo,
 } from '@/lib/proyecto/formato';
 
@@ -78,6 +79,15 @@ const validarPulsos = (valor: unknown): number[] | null => {
   return pulsos;
 };
 
+/** Recorte: dentro del audio y de al menos un instante. Si no cuadra, el audio entero. */
+const validarRecorte = (valor: unknown, duracion: number): Recorte | null => {
+  if (!esObjeto(valor)) return null;
+  const { inicio, fin } = valor;
+  if (!esNumero(inicio) || !esNumero(fin) || inicio < 0 || fin <= inicio) return null;
+  if (duracion > 0 && inicio >= duracion) return null;
+  return { inicio, fin: duracion > 0 ? Math.min(fin, duracion) : fin };
+};
+
 const validarAudio = (valor: unknown): AudioProyecto | null => {
   if (!esObjeto(valor)) return null;
   const { id, archivo, duracionSegundos, desfaseInicio } = valor;
@@ -96,6 +106,7 @@ const validarAudio = (valor: unknown): AudioProyecto | null => {
     pulsos: validarPulsos(valor['pulsos']),
     // Los proyectos anteriores a la rejilla que sigue la música no tienen pulsos: fija
     rejilla: opcion(MODOS_REJILLA, valor['rejilla'], 'fija'),
+    recorte: validarRecorte(valor['recorte'], esNumero(duracionSegundos) ? duracionSegundos : 0),
   };
 };
 

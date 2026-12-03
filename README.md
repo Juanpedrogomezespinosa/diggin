@@ -98,6 +98,13 @@ En [`/sampler`](https://diggin-samples.vercel.app/sampler) (o con **Sampler →*
 - Si la rejilla va a medio o doble tempo, usa **÷2** y **×2**.
 - La **marca naranja 1** (o **Inicio del compás 1**) dice dónde empieza el compás 1. Con la rejilla que sigue la música salta de pulso en pulso.
 
+**Recortar el audio**
+
+- Arrastra los tiradores **[ ]** de abajo de la onda, o elige un corte y pulsa **Recortar al corte elegido**, para quedarte solo con una parte. Lo de fuera se oscurece.
+- El recorte no destruye nada: el audio original sigue guardado. **Quitar recorte** vuelve al audio entero y ⌘Z deshace cada paso.
+- Reproducir, cortar y Sorpresa trabajan solo dentro del recorte. Al recortar, los cortes de fuera se quitan.
+- **Exportar recorte (WAV)** descarga solo esa parte.
+
 **Cortar**
 
 - **Cortar todo** en 4 compases, 2 compases, compases, pulsos, corcheas o semicorcheas (hasta 1000 cortes). Los cortes se llaman por su posición: `3.2.1` es compás 3, pulso 2, primera semicorchea.

@@ -28,7 +28,11 @@ import {
   moverCorte,
   moverPulso,
   quitarMarcas,
+  recortarAlCorteElegido,
+  recortarAudio,
+  exportarRecorte,
   rejillaDe,
+  zonaDe,
   seleccionarCorte,
 } from '@/stores/sampler';
 
@@ -52,6 +56,9 @@ const COLORES = {
   nuevo: 'rgba(227, 184, 102, 0.35)',
   bordeSeleccion: '#d97736',
   marcaInicio: '#d97736',
+  // Fuera del recorte: casi negro, para que se vea que esa parte no cuenta
+  fueraRecorte: 'rgba(14, 12, 11, 0.72)',
+  tiradorRecorte: '#efece6',
   // Cortes marcados para exportar o borrar juntos: una franja arriba y un tono más claro
   marcado: 'rgba(227, 184, 102, 0.28)',
   franjaMarcado: '#e3b866',
@@ -59,6 +66,9 @@ const COLORES = {
 
 /** Atributo que identifica la marca del compás 1 dentro del shadow DOM de wavesurfer. */
 const ATRIBUTO_MARCA = 'data-marca-inicio';
+/** Atributo de los tiradores del recorte; su valor dice qué borde es. */
+const ATRIBUTO_TIRADOR = 'data-tirador-recorte';
+type BordeRecorte = 'inicio' | 'fin';
 
 const formatearDesplazamiento = (segundos: number): string => {
   const ms = Math.round(segundos * 1000);
@@ -127,6 +137,8 @@ export const FormaOnda = () => {
   const regiones = useRef<Regiones | null>(null);
   const capaRejilla = useRef<HTMLDivElement | null>(null);
   const marcaInicio = useRef<HTMLDivElement | null>(null);
+  /** Recoloca las sombras y los tiradores del recorte; lo usa el arrastre para ir en vivo. */
+  const pintarRecorte = useRef<((inicio: number, fin: number) => void) | null>(null);
   const [listo, setListo] = useState(false);
   // Copia de "listo" para los manejadores creados una sola vez
   const listoRef = useRef(false);
@@ -161,15 +173,37 @@ export const FormaOnda = () => {
     setZoom(valor);
   };
 
-  /** Para lo que suene y reproduce el audio completo desde el segundo 0. */
+  /** Parte del audio que suena al reproducirlo entero: el recorte, o todo. */
+  const zonaActual = (): { inicio: number; fin: number } => {
+    const actual = audioPrincipal($proyecto.get());
+    return actual === undefined ? { inicio: 0, fin: 0 } : zonaDe(actual);
+  };
+
+  /** Para lo que suene y reproduce el audio (o el recorte) desde su comienzo. */
   const reproducirDesdeInicio = (): void => {
     const instancia = onda.current;
     if (instancia === null || !listoRef.current) return;
     detenerCorte();
     detener();
-    instancia.setTime(0);
-    instancia.setScroll(0);
-    void instancia.play();
+    const { inicio, fin } = zonaActual();
+    instancia.setTime(inicio);
+    if (inicio === 0) instancia.setScroll(0);
+    void instancia.play(inicio, fin);
+  };
+
+  /** Reproducir / pausa del audio entero, sin salir del recorte. */
+  const alternarReproduccion = (): void => {
+    const instancia = onda.current;
+    if (instancia === null || !listoRef.current) return;
+    detener();
+    if (instancia.isPlaying()) {
+      instancia.pause();
+      return;
+    }
+    const { inicio, fin } = zonaActual();
+    const ahora = instancia.getCurrentTime();
+    // Desde donde está el cursor si cae dentro; si no, desde el comienzo del recorte
+    void instancia.play(ahora >= inicio && ahora < fin - 0.05 ? ahora : inicio, fin);
   };
 
   const audio = audioPrincipal(proyecto);
@@ -250,6 +284,16 @@ export const FormaOnda = () => {
           )
       );
     };
+    /** Borde del recorte cuyo tirador está bajo el puntero, o null. */
+    const tiradorBajo = (evento: PointerEvent): BordeRecorte | null => {
+      for (const nodo of evento.composedPath()) {
+        if (!(nodo instanceof HTMLElement)) continue;
+        const borde = nodo.getAttribute(ATRIBUTO_TIRADOR);
+        if (borde === 'inicio' || borde === 'fin') return borde;
+      }
+      return null;
+    };
+    let arrastreRecorte: { borde: BordeRecorte; inicio: number; fin: number } | null = null;
     const sobreMarca = (evento: PointerEvent): boolean =>
       evento
         .composedPath()
@@ -292,6 +336,15 @@ export const FormaOnda = () => {
           return;
         }
       }
+      const borde = tiradorBajo(evento);
+      if (borde !== null) {
+        evento.stopPropagation();
+        evento.preventDefault();
+        const actual = audioPrincipal($proyecto.get());
+        if (actual === undefined) return;
+        arrastreRecorte = { borde, ...zonaDe(actual) };
+        return;
+      }
       if (sobreMarca(evento)) {
         // Que no llegue a wavesurfer: ni busca, ni mueve cortes
         evento.stopPropagation();
@@ -308,6 +361,21 @@ export const FormaOnda = () => {
       arrastre = { x0: evento.clientX, t0: tiempoEn(evento.clientX), previa: null };
     };
     const alMoverPuntero = (evento: PointerEvent): void => {
+      if (arrastreRecorte !== null) {
+        evento.preventDefault();
+        const tiempo = tiempoEn(evento.clientX);
+        // Los bordes no se cruzan: dejan al menos 50 ms entre ellos
+        if (arrastreRecorte.borde === 'inicio') {
+          arrastreRecorte.inicio = Math.max(0, Math.min(tiempo, arrastreRecorte.fin - 0.05));
+        } else {
+          arrastreRecorte.fin = Math.min(
+            instancia.getDuration(),
+            Math.max(tiempo, arrastreRecorte.inicio + 0.05),
+          );
+        }
+        pintarRecorte.current?.(arrastreRecorte.inicio, arrastreRecorte.fin);
+        return;
+      }
       if (arrastrePulso !== null) {
         evento.preventDefault();
         arrastrePulso.linea.style.left = `${(tiempoEn(evento.clientX) / instancia.getDuration()) * 100}%`;
@@ -365,6 +433,17 @@ export const FormaOnda = () => {
       arrastre.previa.style.width = `${(Math.abs(t1 - arrastre.t0) / duracionTotal) * 100}%`;
     };
     const alSoltarPuntero = (evento: PointerEvent): void => {
+      if (arrastreRecorte !== null) {
+        const { inicio, fin } = arrastreRecorte;
+        arrastreRecorte = null;
+        ignorarClicHasta = Date.now() + 300;
+        recortarAudio({ inicio, fin }, true);
+        // Si no ha cambiado nada (o no se acepta), los tiradores vuelven a su sitio
+        const actual = audioPrincipal($proyecto.get());
+        if (actual !== undefined)
+          pintarRecorte.current?.(zonaDe(actual).inicio, zonaDe(actual).fin);
+        return;
+      }
       if (arrastrePulso !== null) {
         const { indice, linea } = arrastrePulso;
         arrastrePulso = null;
@@ -576,6 +655,100 @@ export const FormaOnda = () => {
     };
   }, [listo, desfase, duracion, zoom]);
 
+  // Recorte: lo de fuera se oscurece y dos tiradores abajo mueven sus bordes
+  const recorteInicio = audio?.recorte?.inicio ?? 0;
+  const recorteFin = audio?.recorte?.fin ?? duracion;
+  useEffect(() => {
+    const instancia = onda.current;
+    if (!listo || instancia === null || duracion <= 0) return;
+    const porcentaje = (tiempo: number): string => `${(tiempo / duracion) * 100}%`;
+    const sombra = (): HTMLDivElement => {
+      const elemento = document.createElement('div');
+      Object.assign(elemento.style, {
+        position: 'absolute',
+        top: '0',
+        bottom: '0',
+        background: COLORES.fueraRecorte,
+        pointerEvents: 'none',
+        zIndex: '5',
+      });
+      return elemento;
+    };
+    const tirador = (borde: BordeRecorte): HTMLDivElement => {
+      // Solo la pestaña de abajo se agarra: así no estorba a la marca del compás 1
+      const elemento = document.createElement('div');
+      elemento.setAttribute(ATRIBUTO_TIRADOR, borde);
+      elemento.title =
+        borde === 'inicio'
+          ? 'Inicio del recorte: arrástralo para quedarte solo con una parte del audio'
+          : 'Fin del recorte: arrástralo para quedarte solo con una parte del audio';
+      Object.assign(elemento.style, {
+        position: 'absolute',
+        bottom: '0',
+        height: '18px',
+        width: '16px',
+        marginLeft: borde === 'inicio' ? '0' : '-16px',
+        cursor: 'ew-resize',
+        zIndex: '7',
+      });
+      const linea = document.createElement('div');
+      Object.assign(linea.style, {
+        position: 'absolute',
+        bottom: '0',
+        height: '9999px',
+        width: '2px',
+        [borde === 'inicio' ? 'left' : 'right']: '0',
+        background: COLORES.tiradorRecorte,
+        opacity: '0.7',
+        pointerEvents: 'none',
+      });
+      const pestana = document.createElement('div');
+      pestana.textContent = borde === 'inicio' ? '[' : ']';
+      Object.assign(pestana.style, {
+        position: 'absolute',
+        inset: '0',
+        borderRadius: borde === 'inicio' ? '0 3px 0 0' : '3px 0 0 0',
+        background: COLORES.tiradorRecorte,
+        color: '#1a1714',
+        fontSize: '11px',
+        fontWeight: '700',
+        lineHeight: '18px',
+        textAlign: 'center',
+        fontFamily: 'ui-monospace, monospace',
+        pointerEvents: 'none',
+      });
+      elemento.append(linea, pestana);
+      return elemento;
+    };
+    const antes = sombra();
+    const despues = sombra();
+    const tiradorInicio = tirador('inicio');
+    const tiradorFin = tirador('fin');
+    const pintar = (inicio: number, fin: number): void => {
+      antes.style.left = '0';
+      antes.style.width = porcentaje(inicio);
+      despues.style.left = porcentaje(fin);
+      despues.style.right = '0';
+      tiradorInicio.style.left = porcentaje(inicio);
+      tiradorFin.style.left = porcentaje(fin);
+    };
+    pintar(recorteInicio, recorteFin);
+    instancia.getWrapper().append(antes, despues, tiradorInicio, tiradorFin);
+    pintarRecorte.current = pintar;
+    return () => {
+      for (const elemento of [antes, despues, tiradorInicio, tiradorFin]) elemento.remove();
+      pintarRecorte.current = null;
+    };
+  }, [listo, recorteInicio, recorteFin, duracion, zoom]);
+
+  // Si el audio entero está sonando y se sale del recorte (porque ha cambiado), se para
+  useEffect(() => {
+    const instancia = onda.current;
+    if (instancia === null || !instancia.isPlaying()) return;
+    const ahora = instancia.getCurrentTime();
+    if (ahora < recorteInicio || ahora >= recorteFin) instancia.pause();
+  }, [recorteInicio, recorteFin]);
+
   // Cortes como regiones. Se redibujan enteros: son pocos y así no se desincronizan
   const cortes = proyecto?.cortes;
   useEffect(() => {
@@ -727,8 +900,7 @@ export const FormaOnda = () => {
             detenerCorte();
             return;
           }
-          detener();
-          void onda.current?.playPause();
+          alternarReproduccion();
           return;
         }
         case 'Home':
@@ -802,10 +974,7 @@ export const FormaOnda = () => {
             type="button"
             className={claseBoton}
             disabled={!listo}
-            onClick={() => {
-              detener();
-              void onda.current?.playPause();
-            }}
+            onClick={alternarReproduccion}
           >
             {sonando ? 'Pausa' : 'Reproducir'}
           </button>
@@ -852,6 +1021,46 @@ export const FormaOnda = () => {
             className="w-40 accent-acento"
           />
         </label>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2 text-sm">
+        <span className="text-texto-suave">Recorte:</span>
+        <span className="font-mono text-xs">
+          {audio?.recorte === null || audio?.recorte === undefined
+            ? 'audio entero'
+            : `${formatearPreciso(audio.recorte.inicio)} – ${formatearPreciso(audio.recorte.fin)}`}
+        </span>
+        <button
+          type="button"
+          className={`${claseBoton} !px-2 !py-1 !text-xs`}
+          disabled={!listo || seleccionado === null}
+          onClick={recortarAlCorteElegido}
+          title="Te quedas solo con el trozo del corte elegido. El audio original no se pierde"
+        >
+          Recortar al corte elegido
+        </button>
+        {audio?.recorte != null && (
+          <>
+            <button
+              type="button"
+              className={`${claseBoton} !px-2 !py-1 !text-xs`}
+              onClick={() => recortarAudio(null)}
+              title="Vuelve al audio entero"
+            >
+              Quitar recorte
+            </button>
+            <button
+              type="button"
+              className={`${claseBoton} !px-2 !py-1 !text-xs`}
+              onClick={exportarRecorte}
+            >
+              Exportar recorte (WAV)
+            </button>
+          </>
+        )}
+        <span className="text-xs text-texto-suave">
+          o arrastra los tiradores [ ] de abajo de la onda
+        </span>
       </div>
 
       <div ref={contenedor} className="rounded-md bg-fondo" />

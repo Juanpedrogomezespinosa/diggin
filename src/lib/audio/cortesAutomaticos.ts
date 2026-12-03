@@ -110,7 +110,10 @@ type Parametros = {
   secciones: readonly SeccionCompases[] | null;
   /** Dónde cae cada pulso: de tempo fijo o siguiendo la música. */
   rejilla: Rejilla;
+  /** Fin de la zona útil: la duración del audio, o el fin del recorte. */
   duracionAudio: number;
+  /** Comienzo de la zona útil: 0, o el inicio del recorte. Por defecto, 0. */
+  inicioZona?: number;
   idAudio: string;
   /** Genera los ids de los cortes; se inyecta para que la función siga siendo pura. */
   crearId: () => string;
@@ -123,8 +126,9 @@ const recortar = (
   { inicio, fin }: Intervalo,
   duracionAudio: number,
   minimo: number,
+  inicioZona = 0,
 ): Intervalo | null => {
-  const inicioRecortado = Math.max(0, inicio);
+  const inicioRecortado = Math.max(inicioZona, inicio);
   const finRecortado = Math.min(duracionAudio, fin);
   return finRecortado - inicioRecortado >= minimo
     ? { inicio: inicioRecortado, fin: finRecortado }
@@ -189,6 +193,7 @@ export const cortesPorSecciones = ({
   secciones,
   rejilla,
   duracionAudio,
+  inicioZona = 0,
   idAudio,
   crearId,
 }: Parametros): Corte[] => {
@@ -205,6 +210,7 @@ export const cortesPorSecciones = ({
       },
       duracionAudio,
       DURACION_MINIMA_SECCION,
+      inicioZona,
     );
     compasActual += seccion.compases;
     if (intervalo === null) return;
@@ -225,7 +231,7 @@ export const cortesPorSecciones = ({
       id: crearId(),
       audio: idAudio,
       nombre: 'Después de la estructura',
-      inicio: finEstructura,
+      inicio: Math.max(inicioZona, finEstructura),
       fin: duracionAudio,
       origen: 'seccion',
       limpio: false,
@@ -239,9 +245,12 @@ export const contarCortesRejilla = (
   division: Division,
   rejilla: Rejilla,
   duracionAudio: number,
+  inicioZona = 0,
 ): number => {
   const paso = pulsosDivision(division, rejilla.pulsosPorCompas);
-  return paso > 0 ? Math.max(0, Math.ceil(rejilla.pulso(duracionAudio) / paso - 1e-9)) : 0;
+  if (!(paso > 0)) return 0;
+  const primero = Math.max(0, Math.floor(rejilla.pulso(inicioZona) / paso + 1e-9));
+  return Math.max(0, Math.ceil(rejilla.pulso(duracionAudio) / paso - 1e-9) - primero);
 };
 
 /**
@@ -250,19 +259,22 @@ export const contarCortesRejilla = (
  */
 export const cortesPorRejilla = (parametros: Parametros, division: Division): Corte[] => {
   const { secciones, rejilla, duracionAudio, idAudio, crearId } = parametros;
+  const inicioZona = parametros.inicioZona ?? 0;
   const { pulsosPorCompas } = rejilla;
   const limpios = compasesLimpios(secciones);
   const pulsosPaso = pulsosDivision(division, pulsosPorCompas);
 
   const cortes: Corte[] = [];
-  for (let indice = 0; ; indice += 1) {
+  // Desde el compás 1, o desde la división en la que empieza la zona si es posterior
+  const primero = Math.max(0, Math.floor(rejilla.pulso(inicioZona) / pulsosPaso + 1e-9));
+  for (let indice = primero; ; indice += 1) {
     const pulsoInicio = indice * pulsosPaso;
     const inicio = rejilla.tiempo(pulsoInicio);
     if (inicio >= duracionAudio || cortes.length >= MAXIMO_CORTES) break;
     const fin = rejilla.tiempo(pulsoInicio + pulsosPaso);
     // Un resto al final de menos de media división no merece un corte propio
     const minimo = Math.max(DURACION_MINIMA_CORTE, (fin - inicio) / 2);
-    const intervalo = recortar({ inicio, fin }, duracionAudio, minimo);
+    const intervalo = recortar({ inicio, fin }, duracionAudio, minimo, inicioZona);
     if (intervalo === null) continue;
     cortes.push({
       id: crearId(),
@@ -323,7 +335,13 @@ export const cortesSorpresa = (parametros: ParametrosSorpresa): Corte[] => {
   const { pulsosPorCompas } = rejilla;
   const azar = crearAleatorio(parametros.semilla);
   const limpios = compasesLimpios(secciones);
-  const pulsosDisponibles = Math.floor(rejilla.pulso(duracionAudio) / 0.25 + 1e-9) * 0.25;
+  // Zona en semicorcheas: desde el compás 1 (o el inicio del recorte) hasta el final
+  const pulsoInicial = Math.max(
+    0,
+    Math.ceil(rejilla.pulso(parametros.inicioZona ?? 0) / 0.25 - 1e-9) * 0.25,
+  );
+  const pulsosDisponibles =
+    Math.floor(rejilla.pulso(duracionAudio) / 0.25 + 1e-9) * 0.25 - pulsoInicial;
   const duraciones = [0.25, 0.5, 1, 2, pulsosPorCompas, 2 * pulsosPorCompas].filter(
     (pulsos) => pulsos <= pulsosDisponibles,
   );
@@ -338,7 +356,7 @@ export const cortesSorpresa = (parametros: ParametrosSorpresa): Corte[] => {
     for (let intento = 0; intento <= INTENTOS_SIN_SOLAPE; intento += 1) {
       const duracion = elegir(azar, duraciones);
       const huecos = Math.round((pulsosDisponibles - duracion) / 0.25);
-      const inicio = enteroEntre(azar, 0, Math.max(0, huecos)) * 0.25;
+      const inicio = pulsoInicial + enteroEntre(azar, 0, Math.max(0, huecos)) * 0.25;
       const candidato = { inicio, fin: inicio + duracion };
       if (!solapa(candidato.inicio, candidato.fin) || intento === INTENTOS_SIN_SOLAPE) {
         elegido = candidato;

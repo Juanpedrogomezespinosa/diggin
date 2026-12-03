@@ -63,6 +63,7 @@ import {
   type Corte,
   type ModoRejilla,
   type Proyecto,
+  type Recorte,
 } from '@/lib/proyecto/formato';
 import { resumenFiltros } from '@/lib/resumen';
 import { mostrarMensaje } from '@/stores/interfaz';
@@ -119,7 +120,9 @@ export const $modoCortes = atom<ModoCortes | null>(null);
 // --- Deshacer ---
 
 /** Rejilla del audio principal: lo que hay que recuperar al deshacer un cambio en ella. */
-type EstadoRejilla = Pick<AudioProyecto, 'desfaseInicio' | 'pulsos' | 'rejilla'> & { bpm: number };
+type EstadoRejilla = Pick<AudioProyecto, 'desfaseInicio' | 'pulsos' | 'rejilla' | 'recorte'> & {
+  bpm: number;
+};
 
 /** Lo que recupera "deshacer": los cortes, cómo se generaron y la rejilla. */
 type EstadoCortes = { cortes: Corte[]; modo: ModoCortes | null; rejilla: EstadoRejilla | null };
@@ -150,6 +153,7 @@ const estadoRejilla = (proyecto: Proyecto): EstadoRejilla | null => {
         desfaseInicio: audio.desfaseInicio,
         pulsos: audio.pulsos,
         rejilla: audio.rejilla,
+        recorte: audio.recorte,
         bpm: proyecto.tempo.bpm,
       };
 };
@@ -221,10 +225,16 @@ export const rejillaDe = (proyecto: Proyecto | null): Rejilla | null => {
   return proyecto === null || audio === undefined ? null : crearRejilla(proyecto.tempo, audio);
 };
 
+/** Parte útil del audio: el recorte, o el audio entero. */
+export const zonaDe = (audio: AudioProyecto): Recorte =>
+  audio.recorte ?? { inicio: 0, fin: audio.duracionSegundos };
+
 const parametrosCortes = (proyecto: Proyecto, audio: AudioProyecto) => ({
   secciones: proyecto.diggin === null ? null : seccionesDesdeFiltros(proyecto.diggin.filtros),
   rejilla: crearRejilla(proyecto.tempo, audio),
-  duracionAudio: audio.duracionSegundos,
+  // Los cortes automáticos solo salen dentro del recorte
+  duracionAudio: zonaDe(audio).fin,
+  inicioZona: zonaDe(audio).inicio,
   idAudio: audio.id,
   crearId,
 });
@@ -241,7 +251,8 @@ export const generarCortes = (modo: ModoCortes, recordar = true): boolean => {
     const cuantos = contarCortesRejilla(
       modo.division,
       crearRejilla(proyecto.tempo, audio),
-      audio.duracionSegundos,
+      zonaDe(audio).fin,
+      zonaDe(audio).inicio,
     );
     if (cuantos > MAXIMO_CORTES) {
       mostrarMensaje(
@@ -574,6 +585,7 @@ export const cargarAudio = async (archivo: File): Promise<void> => {
     desfaseInicio,
     pulsos: null,
     rejilla: 'fija',
+    recorte: null,
   };
 
   // Un proyecto a la espera de audio (abierto desde el historial) lo recibe; si ya tenía
@@ -949,20 +961,20 @@ const ajustarIntervalo = (inicio: number, fin: number): { inicio: number; fin: n
   const audio = audioPrincipal(proyecto);
   if (proyecto === null || audio === undefined) return null;
   const iman = $iman.get();
-  let nuevoInicio = Math.max(0, Math.min(inicio, fin));
-  let nuevoFin = Math.min(audio.duracionSegundos, Math.max(inicio, fin));
+  // Los cortes no salen del recorte
+  const zona = zonaDe(audio);
+  const dentro = (tiempo: number): number => Math.min(zona.fin, Math.max(zona.inicio, tiempo));
+  let nuevoInicio = dentro(Math.min(inicio, fin));
+  let nuevoFin = dentro(Math.max(inicio, fin));
   if (iman.activo) {
     const rejilla = crearRejilla(proyecto.tempo, audio);
     const ajustar = (tiempo: number): number =>
-      ajustarARejilla(tiempo, iman.resolucion, rejilla, audio.duracionSegundos);
+      dentro(ajustarARejilla(tiempo, iman.resolucion, rejilla, audio.duracionSegundos));
     nuevoInicio = ajustar(nuevoInicio);
     nuevoFin = ajustar(nuevoFin);
     // Si el imán junta los dos bordes, el corte ocupa al menos una división
     if (nuevoFin - nuevoInicio < DURACION_MINIMA_CORTE) {
-      nuevoFin = Math.min(
-        audio.duracionSegundos,
-        nuevoInicio + duracionResolucionEn(nuevoInicio, iman.resolucion, rejilla),
-      );
+      nuevoFin = dentro(nuevoInicio + duracionResolucionEn(nuevoInicio, iman.resolucion, rejilla));
     }
   }
   return nuevoFin - nuevoInicio >= DURACION_MINIMA_CORTE
@@ -1130,6 +1142,84 @@ export const alternarBucle = (): void => {
     if (activo) escucharCorte(sonando, true);
     else detenerCorte();
   }
+};
+
+// --- Recorte del audio ---
+
+/** Duración mínima de un recorte, en segundos. */
+const RECORTE_MINIMO = 0.05;
+
+/**
+ * Recorta el audio principal: solo se trabaja con [inicio, fin). El archivo no se toca.
+ * Los cortes que quedan fuera se borran y los que cruzan un borde se ajustan; todo se
+ * puede deshacer. null quita el recorte.
+ */
+export const recortarAudio = (recorte: Recorte | null, conIman = false): void => {
+  const proyecto = $proyecto.get();
+  const audio = audioPrincipal(proyecto);
+  if (proyecto === null || audio === undefined) return;
+  let nuevo: Recorte | null = null;
+  if (recorte !== null) {
+    // Desde los tiradores de la onda, los bordes se pegan a la rejilla si el imán está activo
+    const iman = $iman.get();
+    const rejilla = crearRejilla(proyecto.tempo, audio);
+    const ajustar = (tiempo: number): number =>
+      conIman && iman.activo
+        ? ajustarARejilla(tiempo, iman.resolucion, rejilla, audio.duracionSegundos)
+        : tiempo;
+    const inicio = Math.max(0, ajustar(Math.min(recorte.inicio, recorte.fin)));
+    const fin = Math.min(audio.duracionSegundos, ajustar(Math.max(recorte.inicio, recorte.fin)));
+    if (fin - inicio < RECORTE_MINIMO) return;
+    // Un recorte que abarca el audio entero es lo mismo que no tenerlo
+    nuevo = inicio <= 1e-4 && fin >= audio.duracionSegundos - 1e-4 ? null : { inicio, fin };
+  }
+  const anterior = audio.recorte;
+  if (
+    (nuevo === null && anterior === null) ||
+    (nuevo !== null &&
+      anterior !== null &&
+      Math.abs(nuevo.inicio - anterior.inicio) < 1e-4 &&
+      Math.abs(nuevo.fin - anterior.fin) < 1e-4)
+  ) {
+    return;
+  }
+  detenerCorte();
+  guardarParaDeshacer();
+  ponerRejilla({ recorte: nuevo });
+
+  const modo = $modoCortes.get();
+  if (modo !== null) {
+    // Los automáticos se recalculan dentro del recorte nuevo
+    generarCortes(modo, false);
+    return;
+  }
+  if (nuevo === null) return;
+  const { inicio, fin } = nuevo;
+  const dentro = proyecto.cortes
+    .map((corte) => ({
+      ...corte,
+      inicio: Math.max(inicio, corte.inicio),
+      fin: Math.min(fin, corte.fin),
+    }))
+    .filter((corte) => corte.fin - corte.inicio >= DURACION_MINIMA_CORTE);
+  ponerCortes(dentro, null);
+};
+
+/** Recorta el audio al corte elegido: te quedas solo con ese trozo. */
+export const recortarAlCorteElegido = (): void => {
+  const corte = $proyecto.get()?.cortes.find(({ id }) => id === $corteSeleccionado.get());
+  if (corte !== undefined) recortarAudio({ inicio: corte.inicio, fin: corte.fin });
+};
+
+/** Exporta la parte recortada del audio como WAV. */
+export const exportarRecorte = (): void => {
+  const proyecto = $proyecto.get();
+  const audio = audioPrincipal(proyecto);
+  const buffer = audio === undefined ? undefined : obtenerDecodificado(audio.id);
+  if (proyecto === null || audio === undefined || buffer === undefined) return;
+  const { inicio, fin } = zonaDe(audio);
+  const wav = new Blob([codificarWav(muestrasDe(buffer), inicio, fin)], { type: 'audio/wav' });
+  descargarArchivo(wav, nombreArchivoSeguro(`${proyecto.nombre} - recorte`, 'wav'));
 };
 
 // --- Exportar ---

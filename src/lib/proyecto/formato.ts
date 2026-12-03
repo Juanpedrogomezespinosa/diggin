@@ -54,7 +54,14 @@ export type AudioProyecto = {
   /** Segundo en que cae cada pulso de la música, en orden. null = sin detectar. */
   pulsos: number[] | null;
   rejilla: ModoRejilla;
+  /**
+   * Parte del audio con la que se trabaja, en segundos del archivo original. El archivo
+   * se guarda entero: quitar el recorte lo deja todo como estaba. null = el audio entero.
+   */
+  recorte: Recorte | null;
 };
+
+export type Recorte = { inicio: number; fin: number };
 
 export type Corte = {
   id: string;
