@@ -1,4 +1,7 @@
 import { normalizarFiltros } from '@/lib/almacenamiento';
+import { validarPads } from '@/lib/pads/validar';
+import { validarSecuenciador } from '@/lib/secuenciador/validar';
+import { IDS_ESCALA, type Tonalidad } from '@/lib/musica/teoria';
 import {
   BPM_POR_DEFECTO,
   BPM_SAMPLER_MAXIMO,
@@ -13,6 +16,7 @@ import {
   ORIGENES_CORTE,
   PULSOS_POR_DEFECTO,
   VERSION_PROYECTO,
+  tonalidadDeFiltros,
   type AudioProyecto,
   type Corte,
   type DatosDiggin,
@@ -21,6 +25,21 @@ import {
   type Transformacion,
   type Tempo,
 } from '@/lib/proyecto/formato';
+
+/** Sin tonalidad guardada (proyectos de antes), se toma la del prompt. */
+const validarTonalidad = (valor: unknown, diggin: DatosDiggin | null): Tonalidad => {
+  const base = tonalidadDeFiltros(diggin);
+  if (typeof valor !== 'object' || valor === null) return base;
+  const crudo = valor as Record<string, unknown>;
+  const tonica = crudo['tonica'];
+  return {
+    tonica:
+      typeof tonica === 'number' && Number.isInteger(tonica) && tonica >= 0 && tonica < 12
+        ? tonica
+        : base.tonica,
+    escala: IDS_ESCALA.find((id) => id === crudo['escala']) ?? base.escala,
+  };
+};
 
 export type ResultadoValidacion =
   { valido: true; proyecto: Proyecto; avisos: string[] } | { valido: false; error: string };
@@ -189,6 +208,7 @@ export const validarProyecto = (valor: unknown): ResultadoValidacion => {
   }
 
   const creadoEn = fecha(valor['creadoEn'], ahora);
+  const diggin = validarDiggin(valor['diggin']);
   return {
     valido: true,
     avisos,
@@ -198,12 +218,14 @@ export const validarProyecto = (valor: unknown): ResultadoValidacion => {
       nombre: texto(valor['nombre'], 'Proyecto sin nombre').trim() || 'Proyecto sin nombre',
       creadoEn,
       modificadoEn: fecha(valor['modificadoEn'], creadoEn),
-      diggin: validarDiggin(valor['diggin']),
+      diggin,
       tempo: validarTempo(valor['tempo']),
+      tonalidad: validarTonalidad(valor['tonalidad'], diggin),
       transformacion: validarTransformacion(valor['transformacion']),
       audios: audiosUnicos,
       cortes,
-      pads: lista(valor['pads']),
+      pads: validarPads(valor['pads']),
+      secuenciador: validarSecuenciador(valor['secuenciador']),
       patrones: lista(valor['patrones']),
       mezclador: valor['mezclador'] ?? null,
       pistas: lista(valor['pistas']),

@@ -1,4 +1,11 @@
-import type { Filtros } from '@/tipos/filtros';
+import { crearConfiguracionPads, type ConfiguracionPads } from '@/lib/pads/formato';
+import {
+  crearConfiguracionSecuenciador,
+  type ConfiguracionSecuenciador,
+} from '@/lib/secuenciador/formato';
+
+import { TONALIDAD_POR_DEFECTO, type Tonalidad } from '@/lib/musica/teoria';
+import { TONICAS, type Filtros } from '@/tipos/filtros';
 
 /** Identificador del formato dentro de proyecto.json. */
 export const FORMATO_PROYECTO = 'diggin-proyecto';
@@ -19,7 +26,8 @@ export const MODOS_REJILLA = ['musica', 'fija'] as const;
 export type ModoRejilla = (typeof MODOS_REJILLA)[number];
 
 /** De dónde viene un audio del proyecto. */
-export const ORIGENES_AUDIO = ['gemini', 'importado'] as const;
+/** «sonido»: un sonido suelto puesto en un pad (un bombo, una caja): no pasa por el tempo ni el tono. */
+export const ORIGENES_AUDIO = ['gemini', 'importado', 'sonido'] as const;
 export type OrigenAudio = (typeof ORIGENES_AUDIO)[number];
 
 /** Cómo se creó un corte: por sección del prompt, por la rejilla, al azar, troceando otro o a mano. */
@@ -85,12 +93,17 @@ export type Proyecto = {
   modificadoEn: string;
   diggin: DatosDiggin | null;
   tempo: Tempo;
+  /** Tonalidad de la canción: la escala que resalta el piano roll. */
+  tonalidad: Tonalidad;
   /** Tempo de destino y tono con que suena y se exporta todo el proyecto. */
   transformacion: Transformacion;
   audios: AudioProyecto[];
   cortes: Corte[];
+  /** Los 4 bancos de pads, sus efectos y envolventes (página /pads). */
+  pads: ConfiguracionPads;
+  /** Patrones de pasos de cada grupo de pads (página /secuenciador). */
+  secuenciador: ConfiguracionSecuenciador;
   // Reservados para las fases siguientes. En la versión 1 se guardan tal cual.
-  pads: unknown[];
   patrones: unknown[];
   mezclador: unknown;
   pistas: unknown[];
@@ -125,6 +138,16 @@ export const BPM_POR_DEFECTO = 90;
 export const PULSOS_POR_DEFECTO = 4;
 
 /** Proyecto vacío con un nombre y, opcionalmente, los datos del generador. */
+/** La tonalidad del prompt, si la tiene; si no, la de por defecto. */
+export const tonalidadDeFiltros = (diggin: DatosDiggin | null): Tonalidad => {
+  if (diggin === null || diggin.filtros.modo === 'libre') return TONALIDAD_POR_DEFECTO;
+  const tonica = TONICAS.indexOf(diggin.filtros.tonica);
+  return {
+    tonica: tonica < 0 ? TONALIDAD_POR_DEFECTO.tonica : tonica,
+    escala: diggin.filtros.modo === 'mayor' ? 'mayor' : 'menor',
+  };
+};
+
 export const crearProyecto = (nombre: string, diggin: DatosDiggin | null = null): Proyecto => {
   const ahora = new Date().toISOString();
   return {
@@ -135,10 +158,12 @@ export const crearProyecto = (nombre: string, diggin: DatosDiggin | null = null)
     modificadoEn: ahora,
     diggin,
     tempo: { bpm: diggin?.filtros.bpm ?? BPM_POR_DEFECTO, pulsosPorCompas: PULSOS_POR_DEFECTO },
+    tonalidad: tonalidadDeFiltros(diggin),
     transformacion: TRANSFORMACION_NEUTRA,
     audios: [],
     cortes: [],
-    pads: [],
+    pads: crearConfiguracionPads(),
+    secuenciador: crearConfiguracionSecuenciador(),
     patrones: [],
     mezclador: null,
     pistas: [],

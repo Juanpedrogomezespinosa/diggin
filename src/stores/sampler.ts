@@ -80,6 +80,15 @@ import {
   SEMITONOS_MAXIMOS,
   TRANSFORMACION_NEUTRA,
 } from '@/lib/proyecto/formato';
+import {
+  BANCOS,
+  PADS_POR_BANCO,
+  RECORTE_COMPLETO,
+  nombrePad,
+  type ConfiguracionPads,
+} from '@/lib/pads/formato';
+import type { ConfiguracionSecuenciador } from '@/lib/secuenciador/formato';
+import type { Tonalidad } from '@/lib/musica/teoria';
 import { resumenFiltros } from '@/lib/resumen';
 import { mostrarMensaje } from '@/stores/interfaz';
 
@@ -364,7 +373,7 @@ export const refrescarProyectos = async (): Promise<void> => {
 };
 
 /** Guarda ya el proyecto abierto. Solo se guardan los proyectos que tienen audio. */
-const guardarAhora = async (): Promise<void> => {
+export const guardarAhora = async (): Promise<void> => {
   if (guardadoPendiente !== null) clearTimeout(guardadoPendiente);
   guardadoPendiente = null;
   const id = $idProyecto.get();
@@ -537,7 +546,8 @@ export const arrancarSampler = async (): Promise<void> => {
   await refrescarProyectos();
   await recuperarCopiaSalida();
   const parametros = new URLSearchParams(window.location.search);
-  // Audio que llega del editor ("Enviar al sampler"): proyecto nuevo con él
+  // Audio que llega del editor ("Enviar al sampler") o de un resampleo de los pads:
+  // proyecto nuevo con él
   const idTraspaso = parametros.get('traspaso');
   if (idTraspaso !== null) {
     window.history.replaceState(null, '', window.location.pathname);
@@ -550,7 +560,7 @@ export const arrancarSampler = async (): Promise<void> => {
       );
       return;
     }
-    mostrarMensaje('No ha llegado el audio del editor. Vuelve a enviarlo desde allí.');
+    mostrarMensaje('No ha llegado el audio. Vuelve a enviarlo desde el editor o los pads.');
   }
   const idHistorial = parametros.get('historial');
   if (idHistorial !== null) {
@@ -741,6 +751,17 @@ export const abrirDiggin = async (archivo: File): Promise<void> => {
       };
     }),
     cortes: resultado.proyecto.cortes.map((corte) => ({ ...corte, audio: nuevoIdDe(corte.audio) })),
+    // Los pads guardan el audio de su muestra: también cambia de id
+    pads: {
+      ...resultado.proyecto.pads,
+      bancos: resultado.proyecto.pads.bancos.map((lista) =>
+        lista.map((pad) =>
+          pad.muestra === null
+            ? pad
+            : { ...pad, muestra: { ...pad.muestra, audio: nuevoIdDe(pad.muestra.audio) } },
+        ),
+      ),
+    },
   };
 
   const archivos = new Map<string, Blob>();
@@ -1182,7 +1203,8 @@ const tramoSonoro = async (
   const buffer = obtenerDecodificado(idAudio);
   if (proyecto === null || audio === undefined || buffer === undefined) return null;
   const { transformacion } = proyecto;
-  if (!transformacionActiva(transformacion)) {
+  // Un sonido suelto (un bombo puesto en un pad) suena tal cual, como el kit
+  if (!transformacionActiva(transformacion) || audio.origen === 'sonido') {
     return { buffer, inicio, fin, aOriginal: null, aProcesado: (segundos) => segundos };
   }
   const mapa = mapaTiempos(
@@ -1528,5 +1550,252 @@ export const editarEnEditor = async (idCorte: string | null): Promise<void> => {
     window.location.href = `/editor?traspaso=${encodeURIComponent(id)}`;
   } catch {
     mostrarMensaje('No se ha podido pasar el audio al editor.');
+  }
+};
+
+// --- Pads (/pads) ---
+
+/** Cambia el secuenciador del proyecto abierto. Se guarda como cualquier otro cambio. */
+export const cambiarSecuenciador = (
+  cambio: (secuenciador: ConfiguracionSecuenciador) => ConfiguracionSecuenciador,
+): void => {
+  modificarProyecto((proyecto) => ({ ...proyecto, secuenciador: cambio(proyecto.secuenciador) }));
+};
+
+// --- Configuración general del proyecto (barra «Proyecto») ---
+
+export const cambiarTonalidad = (cambio: Partial<Tonalidad>): void =>
+  modificarProyecto((proyecto) => ({
+    ...proyecto,
+    tonalidad: { ...proyecto.tonalidad, ...cambio },
+  }));
+
+export const COMPAS = { minimo: 2, maximo: 12 } as const;
+
+/** Pulsos por compás (3 = 3/4, 4 = 4/4…). Mueve también la rejilla del sampler. */
+export const cambiarCompas = (pulsos: number): void => {
+  const limitado = Math.round(Math.min(COMPAS.maximo, Math.max(COMPAS.minimo, pulsos)));
+  modificarProyecto((proyecto) => ({
+    ...proyecto,
+    tempo: { ...proyecto.tempo, pulsosPorCompas: limitado },
+  }));
+};
+
+/**
+ * Añade un sonido suelto al proyecto (para ponerlo en un pad): se guarda con el proyecto,
+ * en el navegador y dentro del .diggin. Devuelve su id y duración, o null si no se puede.
+ */
+export const anadirSonidoSuelto = async (
+  archivo: File,
+): Promise<{ id: string; duracion: number; nombre: string } | null> => {
+  const proyecto = $proyecto.get();
+  if (proyecto === null) return null;
+  if (!esArchivoAudio(archivo)) {
+    mostrarMensaje(`"${archivo.name}" no parece un archivo de audio.`);
+    return null;
+  }
+  const id = crearId();
+  let duracion: number;
+  try {
+    duracion = (await decodificarAudio(id, archivo)).duration;
+  } catch {
+    mostrarMensaje(
+      `El navegador no ha podido decodificar "${archivo.name}". Prueba con WAV o MP3.`,
+    );
+    return null;
+  }
+  try {
+    await guardarAudio(id, archivo);
+  } catch {
+    mostrarMensaje('No se ha podido guardar el sonido en el navegador: si recargas, se perderá.');
+  }
+  const audio: AudioProyecto = {
+    id,
+    archivo: `${CARPETA_AUDIO}${id}.${extensionAudio(archivo.type, archivo.name)}`,
+    tipo: archivo.type,
+    nombreOriginal: archivo.name,
+    origen: 'sonido',
+    duracionSegundos: duracion,
+    desfaseInicio: 0,
+    pulsos: null,
+    rejilla: 'fija',
+    recorte: null,
+  };
+  $archivos.set(new Map([...$archivos.get(), [id, archivo]]));
+  modificarProyecto((actual) => ({ ...actual, audios: [...actual.audios, audio] }));
+  return { id, duracion, nombre: nombreSinExtension(archivo.name) };
+};
+
+/** Cambia los pads del proyecto abierto. Se guarda como cualquier otro cambio. */
+export const cambiarPads = (cambio: (pads: ConfiguracionPads) => ConfiguracionPads): void => {
+  modificarProyecto((proyecto) => ({ ...proyecto, pads: cambio(proyecto.pads) }));
+};
+
+/**
+ * Pone un corte en un pad. Sin pad indicado, en el primero libre (de A1 a D16).
+ * Devuelve el nombre del pad ("A5") o null si no cabe o no existe el corte.
+ */
+export const asignarCorteAPad = (
+  idCorte: string,
+  destino?: { banco: number; indice: number },
+): string | null => {
+  const proyecto = $proyecto.get();
+  const corte = proyecto?.cortes.find((candidato) => candidato.id === idCorte);
+  if (proyecto === null || corte === undefined) return null;
+  let lugar = destino ?? null;
+  if (lugar === null) {
+    for (let banco = 0; banco < BANCOS.length && lugar === null; banco += 1) {
+      const indice = proyecto.pads.bancos[banco]?.findIndex((pad) => pad.muestra === null) ?? -1;
+      if (indice !== -1) lugar = { banco, indice };
+    }
+  }
+  if (lugar === null || lugar.indice < 0 || lugar.indice >= PADS_POR_BANCO) {
+    mostrarMensaje('Los 64 pads están ocupados. Vacía alguno en la página de pads.');
+    return null;
+  }
+  const { banco, indice } = lugar;
+  cambiarPads((pads) => ({
+    ...pads,
+    bancos: pads.bancos.map((pads, b) =>
+      b !== banco
+        ? pads
+        : pads.map((pad, i) =>
+            i !== indice
+              ? pad
+              : {
+                  ...pad,
+                  // Muestra nueva: el recorte del pad vuelve a ser la muestra entera
+                  recorte: RECORTE_COMPLETO,
+                  muestra: {
+                    corte: corte.id,
+                    audio: corte.audio,
+                    inicio: corte.inicio,
+                    fin: corte.fin,
+                    nombre: corte.nombre,
+                  },
+                },
+          ),
+    ),
+  }));
+  return nombrePad(banco, indice);
+};
+
+/** Para el botón "→ Pad" de la lista de cortes. */
+export const mandarCorteAPad = (idCorte: string): void => {
+  const pad = asignarCorteAPad(idCorte);
+  if (pad !== null) mostrarMensaje(`Asignado al pad ${pad}`);
+};
+
+type LugarPad = { banco: number; indice: number };
+
+/**
+ * Asigna varios cortes de golpe: el primero al primer lugar, el segundo al segundo… Lo
+ * que no quepa se queda fuera. Devuelve cuántos se han asignado y el rango ("A1–A8").
+ */
+export const asignarCortesAPads = (
+  ids: readonly string[],
+  lugares: readonly LugarPad[],
+): { cuantos: number; rango: string } => {
+  const proyecto = $proyecto.get();
+  if (proyecto === null) return { cuantos: 0, rango: '' };
+  const cortes = ids.flatMap((id) => proyecto.cortes.filter((corte) => corte.id === id));
+  const porPad = new Map<string, (typeof cortes)[number]>();
+  cortes.slice(0, lugares.length).forEach((corte, posicion) => {
+    const lugar = lugares[posicion];
+    if (lugar !== undefined) porPad.set(`${lugar.banco}-${lugar.indice}`, corte);
+  });
+  if (porPad.size === 0) return { cuantos: 0, rango: '' };
+  cambiarPads((pads) => ({
+    ...pads,
+    bancos: pads.bancos.map((lista, banco) =>
+      lista.map((pad, indice) => {
+        const corte = porPad.get(`${banco}-${indice}`);
+        return corte === undefined
+          ? pad
+          : {
+              ...pad,
+              recorte: RECORTE_COMPLETO,
+              muestra: {
+                corte: corte.id,
+                audio: corte.audio,
+                inicio: corte.inicio,
+                fin: corte.fin,
+                nombre: corte.nombre,
+              },
+            };
+      }),
+    ),
+  }));
+  const primero = lugares[0];
+  const ultimo = lugares[porPad.size - 1];
+  const rango =
+    primero === undefined || ultimo === undefined
+      ? ''
+      : porPad.size === 1
+        ? nombrePad(primero.banco, primero.indice)
+        : `${nombrePad(primero.banco, primero.indice)}–${nombrePad(ultimo.banco, ultimo.indice)}`;
+  return { cuantos: porPad.size, rango };
+};
+
+/** Pads vacíos de A1 a D16, en orden. */
+const padsLibres = (pads: ConfiguracionPads): LugarPad[] =>
+  pads.bancos.flatMap((lista, banco) =>
+    lista.flatMap((pad, indice) => (pad.muestra === null ? [{ banco, indice }] : [])),
+  );
+
+/** "→ Pads" de los cortes marcados: van en orden a los pads vacíos. */
+export const mandarMarcadosAPads = (): void => {
+  const proyecto = $proyecto.get();
+  if (proyecto === null) return;
+  const marcados = $cortesMarcados.get();
+  const ids = proyecto.cortes.filter((corte) => marcados.has(corte.id)).map((corte) => corte.id);
+  const libres = padsLibres(proyecto.pads);
+  const { cuantos } = asignarCortesAPads(ids, libres);
+  if (cuantos === 0) {
+    mostrarMensaje('Los 64 pads están ocupados. Vacía alguno en la página de pads.');
+    return;
+  }
+  const nombres = libres.slice(0, cuantos).map(({ banco, indice }) => nombrePad(banco, indice));
+  mostrarMensaje(
+    `${cuantos} ${cuantos === 1 ? 'corte asignado' : 'cortes asignados'} (${nombres[0]}${cuantos > 1 ? ` a ${nombres[nombres.length - 1]}` : ''})${
+      cuantos < ids.length ? `; ${ids.length - cuantos} no caben` : ''
+    }`,
+  );
+};
+
+/**
+ * El tramo [inicio, fin) de un audio tal como suena en el proyecto (con su tempo y tono),
+ * en un AudioBuffer propio que empieza en 0. null si no se puede preparar.
+ */
+export const sonidoDeTramo = async (
+  idAudio: string,
+  inicio: number,
+  fin: number,
+): Promise<AudioBuffer | null> => {
+  const tramo = await tramoSonoro(idAudio, inicio, fin).catch(() => null);
+  if (tramo === null) return null;
+  const { buffer } = tramo;
+  const frecuencia = buffer.sampleRate;
+  const a = Math.max(0, Math.round(tramo.inicio * frecuencia));
+  const b = Math.min(buffer.length, Math.round(tramo.fin * frecuencia));
+  if (a === 0 && b === buffer.length) return buffer;
+  const copia = new AudioBuffer({
+    length: Math.max(1, b - a),
+    numberOfChannels: buffer.numberOfChannels,
+    sampleRate: frecuencia,
+  });
+  for (let canal = 0; canal < buffer.numberOfChannels; canal += 1) {
+    copia.getChannelData(canal).set(buffer.getChannelData(canal).subarray(a, b));
+  }
+  return copia;
+};
+
+/** Arranque de /pads: abre el último proyecto del sampler. */
+export const arrancarPads = async (): Promise<void> => {
+  await refrescarProyectos();
+  await recuperarCopiaSalida();
+  const actual = leerJson(CLAVE_PROYECTO_ACTUAL);
+  if (typeof actual === 'string' && $proyectos.get().some((resumen) => resumen.id === actual)) {
+    await abrirProyecto(actual);
   }
 };
