@@ -170,7 +170,43 @@ export type ConfiguracionSecuenciador = {
   /** Pads silenciados en el secuenciador, por grupo. */
   silenciados: boolean[][];
   cuantizacion: Cuantizacion;
+  /** La playlist (como la de FL): clips de patrón colocados en pistas. */
+  clips: Clip[];
+  /** Nombre y silencio de cada pista de la playlist. */
+  pistas: Pista[];
+  /** «patron»: suenan los patrones activos en bucle. «cancion»: suena la playlist. */
+  modo: ModoSecuenciador;
 };
+
+export const MODOS_SECUENCIADOR = ['patron', 'cancion'] as const;
+export type ModoSecuenciador = (typeof MODOS_SECUENCIADOR)[number];
+
+/** Un clip de la playlist: un patrón en una pista, desde `inicio` y durante `largo` pasos. */
+export type Clip = {
+  id: string;
+  /** Id del patrón. Si el clip es más largo que el patrón, el patrón se repite. */
+  patron: string;
+  pista: number;
+  inicio: number;
+  largo: number;
+  /** Pasos del patrón que se saltan al empezar (al cortar un clip, la segunda mitad). */
+  desfase: number;
+  /** Un clip silenciado se ve apagado y no suena. */
+  silenciado: boolean;
+};
+
+export type Pista = { nombre: string; silenciada: boolean };
+
+export const PISTAS_PLAYLIST = 16;
+
+export const crearPistas = (): Pista[] =>
+  Array.from({ length: PISTAS_PLAYLIST }, (_, indice) => ({
+    nombre: `Pista ${indice + 1}`,
+    silenciada: false,
+  }));
+export const CLIPS_MAXIMOS = 2000;
+/** Hasta dónde se puede poner un clip: 512 compases de 4/4. */
+export const PASOS_PLAYLIST = 8192;
 
 export const crearId = (): string =>
   typeof crypto !== 'undefined' && 'randomUUID' in crypto
@@ -234,7 +270,48 @@ export const crearConfiguracionSecuenciador = (): ConfiguracionSecuenciador => (
   activos: BANCOS.map(() => null),
   silenciados: BANCOS.map(() => Array.from({ length: PADS_POR_BANCO }, () => false)),
   cuantizacion: CUANTIZACION_POR_DEFECTO,
+  clips: [],
+  pistas: crearPistas(),
+  modo: 'patron',
 });
+
+// --- Playlist ---
+
+/** Pasos que dura la canción: hasta el final del último clip (0 si no hay ninguno). */
+export const largoCancion = (configuracion: ConfiguracionSecuenciador): number =>
+  configuracion.clips.reduce((fin, clip) => Math.max(fin, clip.inicio + clip.largo), 0);
+
+/**
+ * Qué patrones suenan en un grupo en un paso (contado desde el Play) y en qué paso de cada
+ * uno: en modo patrón, el activo en bucle; en modo canción, los de los clips que pasan por
+ * ahí (la canción da la vuelta al terminar).
+ */
+export const patronesEnPaso = (
+  configuracion: ConfiguracionSecuenciador,
+  banco: number,
+  paso: number,
+  /** Pistas con solo: si hay alguna, solo suenan esas. */
+  solos: ReadonlySet<number> = new Set(),
+): { patron: Patron; paso: number }[] => {
+  if (configuracion.modo === 'cancion') {
+    const total = largoCancion(configuracion);
+    if (total === 0) return [];
+    const posicion = ((paso % total) + total) % total;
+    const lista: { patron: Patron; paso: number }[] = [];
+    for (const clip of configuracion.clips) {
+      if (posicion < clip.inicio || posicion >= clip.inicio + clip.largo) continue;
+      if (clip.silenciado || configuracion.pistas[clip.pista]?.silenciada === true) continue;
+      if (solos.size > 0 && !solos.has(clip.pista)) continue;
+      const patron = configuracion.patrones.find((p) => p.id === clip.patron);
+      if (patron === undefined || patron.banco !== banco) continue;
+      lista.push({ patron, paso: (posicion - clip.inicio + clip.desfase) % patron.largo });
+    }
+    return lista;
+  }
+  const patron = patronActivo(configuracion, banco);
+  if (patron === undefined) return [];
+  return [{ patron, paso: ((paso % patron.largo) + patron.largo) % patron.largo }];
+};
 
 /** "A1", "A2"…: el siguiente nombre libre del grupo. */
 export const siguienteNombrePatron = (

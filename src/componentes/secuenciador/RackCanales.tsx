@@ -1,5 +1,6 @@
 import { useStore } from '@nanostores/react';
 import { useEffect, useRef, useState, type PointerEvent as EventoPuntero } from 'react';
+import { HerramientasPatron } from '@/componentes/secuenciador/HerramientasPatron';
 import { Ruleta } from '@/componentes/ui/Ruleta';
 import { claseBoton, clasePanel } from '@/componentes/ui/clases';
 import {
@@ -48,7 +49,7 @@ import {
   clonarPatron,
   elegirPatron,
   nuevoPatron,
-  pasoSonando,
+  posicionEnPatron,
   ponerCasilla,
   vaciarPatron,
 } from '@/stores/secuenciador';
@@ -71,7 +72,7 @@ const textoPan = (pan: number): string =>
     : `${Math.round(Math.abs(pan) * 100)} % ${pan < 0 ? 'izq.' : 'der.'}`;
 
 /** Paso que suena ahora, refrescado en cada fotograma mientras hay Play. */
-const usePasoSonando = (): number | null => {
+const usePasoSonando = (banco: number): number | null => {
   const sonando = useStore($sonando);
   const [paso, setPaso] = useState<number | null>(null);
   useEffect(() => {
@@ -81,12 +82,13 @@ const usePasoSonando = (): number | null => {
     }
     let fotograma = 0;
     const refrescar = (): void => {
-      setPaso(pasoSonando());
+      const posicion = posicionEnPatron(banco);
+      setPaso(posicion === null ? null : Math.floor(posicion));
       fotograma = requestAnimationFrame(refrescar);
     };
     fotograma = requestAnimationFrame(refrescar);
     return () => cancelAnimationFrame(fotograma);
-  }, [sonando]);
+  }, [sonando, banco]);
   return paso;
 };
 
@@ -98,7 +100,7 @@ export const RackCanales = () => {
   const sonandoPads = useStore($padsSonando);
   const modoPasos = useStore($modoPasos);
   const pagina = useStore($paginaPasos);
-  const pasoActual = usePasoSonando();
+  const pasoActual = usePasoSonando(banco);
   const solos = useStore($solos);
   const [parametro, setParametro] = useState<IdParametroNota>('velocidad');
   /** Al pintar arrastrando: poner o quitar pasos. */
@@ -272,6 +274,8 @@ export const RackCanales = () => {
           Kit 808/909 en el grupo {letra}
         </button>
       </div>
+
+      <HerramientasPatron banco={banco} fila={filaElegida} largo={largo} />
 
       {modoPasos && (
         <div className="flex flex-wrap items-center gap-2 rounded-md bg-acento/15 px-3 py-2 text-sm">

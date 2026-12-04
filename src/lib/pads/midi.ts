@@ -189,6 +189,13 @@ export const ACCIONES = [
   'precuenta',
   'modoPasos',
   'modoTeclado',
+  'patronAnterior',
+  'patronSiguiente',
+  'nuevoPatron',
+  'clonarPatron',
+  'duplicarPatron',
+  'modoCancion',
+  'exportar',
 ] as const;
 export type Accion = (typeof ACCIONES)[number];
 export const ETIQUETAS_ACCION: Record<Accion, string> = {
@@ -199,6 +206,13 @@ export const ETIQUETAS_ACCION: Record<Accion, string> = {
   precuenta: 'Secuenciador: precuenta',
   modoPasos: 'Secuenciador: modo pasos',
   modoTeclado: 'Secuenciador: modo teclado',
+  patronAnterior: 'Secuenciador: patrón anterior del grupo',
+  patronSiguiente: 'Secuenciador: patrón siguiente del grupo',
+  nuevoPatron: 'Secuenciador: patrón nuevo',
+  clonarPatron: 'Secuenciador: clonar el patrón',
+  duplicarPatron: 'Secuenciador: duplicar el largo del patrón',
+  modoCancion: 'Secuenciador: modo patrón / canción',
+  exportar: 'Secuenciador: exportar a audio',
 };
 
 export const ACCIONES_TRANSPORTE = ['play', 'stop', 'grabar'] as const;

@@ -17,7 +17,15 @@ import {
   notasEnCasilla,
   notasPorPaso,
   patronActivo,
+  patronesEnPaso,
+  largoCancion,
+  CLIPS_MAXIMOS,
+  PASOS_PLAYLIST,
+  PISTAS_PLAYLIST,
   siguienteNombrePatron,
+  LARGOS_PATRON,
+  type Clip,
+  type ModoSecuenciador,
   limitarParametro,
   type ConfiguracionSecuenciador,
   type Cuantizacion,
@@ -27,14 +35,29 @@ import {
   type Nota,
   type Patron,
 } from '@/lib/secuenciador/formato';
+import { generarSemilla } from '@/lib/aleatorio';
+import {
+  bateriaAleatoria,
+  desplazarNotas,
+  duplicarNotas,
+  humanizarNotas,
+  rellenarCada,
+  rolDePad,
+  type OpcionesHumanizar,
+} from '@/lib/secuenciador/herramientas';
 import { PREFIJO_KIT, SONIDOS_KIT, duracionKit } from '@/lib/secuenciador/kit';
 import { crearReloj } from '@/lib/secuenciador/reloj';
 import { clavePad } from '@/lib/pads/motorPads';
 import type { Proyecto } from '@/lib/proyecto/formato';
 import { mostrarMensaje } from '@/stores/interfaz';
 import {
+  $bancoVisible,
   $padElegido,
+  $resampleo,
+  $resampleoAlTocar,
   $transporteEnMarcha,
+  grabarResampleo,
+  pararResampleo,
   agruparHistorial,
   ahoraAudio,
   bpmDe,
@@ -81,6 +104,22 @@ const configuracion = (): ConfiguracionSecuenciador | null => $proyecto.get()?.s
 /** Posición que suena ahora en pasos (con decimales, desde el Play), o null si está parado. */
 export const posicionSonando = (): number | null =>
   reloj.estaActivo() ? Math.max(0, reloj.posicion(ahoraAudio())) : null;
+
+/**
+ * Posición dentro del patrón activo del grupo (con decimales), o null si está parado o si
+ * ese patrón no suena ahora (en modo canción suenan los de los clips de la playlist).
+ */
+export const posicionEnPatron = (banco: number): number | null => {
+  const posicion = posicionSonando();
+  const config = configuracion();
+  if (posicion === null || config === null) return null;
+  const total = posicion + inicioReproduccion;
+  const sonando = patronesEnPaso(config, banco, Math.floor(total), $solosPistas.get()).find(
+    (s) => s.patron.id === config.activos[banco],
+  );
+  if (sonando === undefined) return null;
+  return sonando.paso + (total - Math.floor(total));
+};
 
 /** Paso que está sonando ahora (contando desde el Play), o null si está parado. */
 export const pasoSonando = (): number | null => {
@@ -369,6 +408,7 @@ const segundosCompas = (): number => {
 /** Arranca desde el principio; con precuenta, un compás de metrónomo antes. */
 const iniciar = (conPrecuenta: boolean): void => {
   precuentaPendiente = conPrecuenta;
+  inicioReproduccion = modoActual() === 'cancion' ? $inicioCancion.get() : 0;
   if (conPrecuenta) transportePlay(segundosCompas());
   else transportePlay();
 };
@@ -377,6 +417,19 @@ const iniciar = (conPrecuenta: boolean): void => {
 export const alternarPlay = (): void => {
   if ($transporteEnMarcha.get()) transporteStop();
   else iniciar(false);
+};
+
+/**
+ * Play de la playlist: siempre toca la canción (pasa a modo canción si hacía falta) desde
+ * el marcador de la regla. Si ya suena, para.
+ */
+export const alternarPlayCancion = (): void => {
+  if ($transporteEnMarcha.get()) {
+    transporteStop();
+    return;
+  }
+  cambiarModo('cancion');
+  iniciar(false);
 };
 
 /** Play de la MPD: arranca si está parado; si ya suena, no hace nada (como en una MPC). */
@@ -423,6 +476,8 @@ const alTransporte = (sonando: boolean, momento: number): void => {
     precuentaPendiente = false;
   } else {
     reloj.parar();
+    // Stop durante una exportación: se queda con lo grabado hasta aquí (y la cola)
+    if (exportandoMusica) terminarExportar();
     // Stop sale de grabación, como en una MPC
     $grabando.set(false);
     grabandoAhora.clear();
@@ -442,11 +497,14 @@ const programar = (ahora: number, anticipacion: number): void => {
     if ($metronomo.get() && paso % PASOS_POR_PULSO === 0)
       clic(momento, paso % (PASOS_POR_PULSO * proyecto.tempo.pulsosPorCompas) === 0);
     BANCOS.forEach((_, banco) => {
-      const patron = patronActivo(config, banco);
-      if (patron === undefined) return;
-      const notas = notasPorPaso(patron).get(paso % patron.largo);
-      if (notas === undefined) return;
       const solos = $solos.get();
+      // En modo canción pueden sonar varios clips del mismo grupo a la vez
+      const notas = patronesEnPaso(
+        config,
+        banco,
+        paso + inicioReproduccion,
+        $solosPistas.get(),
+      ).flatMap((sonando) => notasPorPaso(sonando.patron).get(sonando.paso) ?? []);
       for (const nota of notas) {
         if (config.silenciados[banco]?.[nota.fila] === true) continue;
         if (solos.size > 0 && !solos.has(clavePad(banco, nota.fila))) continue;
@@ -475,7 +533,10 @@ const programar = (ahora: number, anticipacion: number): void => {
 // --- Grabación en directo ---
 
 /** Notas que se están grabando ahora (pad pulsado), por fuente: se alargan al soltar. */
-const grabandoAhora = new Map<string, { banco: number; id: string; inicio: number }>();
+const grabandoAhora = new Map<
+  string,
+  { banco: number; id: string; inicio: number; patron: string }
+>();
 
 /** Graba el golpe en el patrón de su grupo, con la cuantización elegida. */
 const alGolpe = (
@@ -496,18 +557,22 @@ const alGolpe = (
   const posicion = reloj.posicion(momento);
   // Lo que se toca durante la precuenta no se graba (salvo lo que cae justo al empezar)
   if (posicion < -0.5) return;
-  const patron = asegurarPatron(lugar.banco);
-  if (patron === null) return;
   const { paso, desplazamiento } = cuantizarPosicion(Math.max(0, posicion), config.cuantizacion);
-  const inicio = (paso % patron.largo) + desplazamiento;
-  const id = anadirNota(lugar.banco, {
-    fila: lugar.indice,
-    inicio,
-    duracion: 1,
-    tono: semitonos,
-    velocidad,
-  });
-  grabandoAhora.set(fuente, { banco: lugar.banco, id, inicio: posicion });
+  // En modo canción se graba en el patrón que suena en ese momento en el grupo
+  const enCancion =
+    config.modo === 'cancion'
+      ? (patronesEnPaso(config, lugar.banco, paso + inicioReproduccion, $solosPistas.get())[0] ??
+        null)
+      : null;
+  const patron = enCancion?.patron ?? asegurarPatron(lugar.banco);
+  if (patron === null) return;
+  const inicio = (enCancion?.paso ?? paso % patron.largo) + desplazamiento;
+  const nota = limitarNota(
+    crearNota({ fila: lugar.indice, inicio, duracion: 1, tono: semitonos, velocidad }),
+  );
+  cambiarPatron(patron.id, (p) => ({ ...p, notas: [...p.notas, nota].slice(0, NOTAS_MAXIMAS) }));
+  const id = nota.id;
+  grabandoAhora.set(fuente, { banco: lugar.banco, id, inicio: posicion, patron: patron.id });
   // Si cae en un paso que aún no ha sonado, ya ha sonado ahora: que no se repita en esta vuelta
   if (paso >= reloj.siguiente()) recienGrabadas.add(id);
 };
@@ -518,7 +583,13 @@ const alSoltar = (fuente: string, momento: number): void => {
   if (grabada === undefined) return;
   grabandoAhora.delete(fuente);
   const duracion = reloj.posicion(momento) - grabada.inicio;
-  if (duracion > DURACION_MINIMA) cambiarNota(grabada.banco, grabada.id, { duracion });
+  if (duracion > DURACION_MINIMA)
+    cambiarPatron(grabada.patron, (p) => ({
+      ...p,
+      notas: p.notas.map((nota) =>
+        nota.id === grabada.id ? limitarNota({ ...nota, duracion }) : nota,
+      ),
+    }));
 };
 
 // --- Modo pasos y modo teclado ---
@@ -608,6 +679,444 @@ export const cargarKit = (banco: number): void => {
   mostrarMensaje(`Kit 808/909 en el banco ${BANCOS[banco] ?? ''}`);
 };
 
+// --- Herramientas de patrón (Channel Rack) ---
+
+/** Mueve las notas de una fila (o de todo el patrón) un paso, dando la vuelta, como en FL. */
+export const desplazarPatron = (banco: number, pasos: number, fila: number | null): void => {
+  const patron = asegurarPatron(banco);
+  if (patron !== null)
+    cambiarNotas(banco, (notas) => desplazarNotas(notas, patron.largo, pasos, fila));
+};
+
+/** Dobla el largo del patrón copiando lo que hay detrás (16 → 32 → 64). */
+export const duplicarPatron = (banco: number): void => {
+  const patron = asegurarPatron(banco);
+  if (patron === null) return;
+  const largo = LARGOS_PATRON.find((l) => l === patron.largo * 2);
+  if (largo === undefined) {
+    mostrarMensaje(`${patron.nombre} ya tiene el largo máximo (${PASOS_MAXIMOS} pasos)`);
+    return;
+  }
+  cambiarPatron(patron.id, (p) => ({
+    ...p,
+    largo,
+    notas: duplicarNotas(p.notas, p.largo).slice(0, NOTAS_MAXIMAS),
+  }));
+  mostrarMensaje(`${patron.nombre} duplicado: ${largo} pasos`);
+};
+
+/** Fila copiada (notas de un pad), para pegarla en otro pad o en otro patrón. */
+let filaCopiada: Nota[] | null = null;
+export const $hayFilaCopiada = atom(false);
+
+export const copiarFila = (banco: number, fila: number): void => {
+  const config = configuracion();
+  const patron = config === null ? undefined : patronActivo(config, banco);
+  filaCopiada = (patron?.notas ?? []).filter((nota) => nota.fila === fila);
+  $hayFilaCopiada.set(true);
+  mostrarMensaje(`Copiados los pasos de ${nombrePad(banco, fila)} (${filaCopiada.length} notas)`);
+};
+
+/** Pega la fila copiada en esta (lo que había en la fila se sustituye). */
+export const pegarFila = (banco: number, fila: number): void => {
+  const copiadas = filaCopiada;
+  if (copiadas === null) return;
+  cambiarNotas(banco, (notas) => [
+    ...notas.filter((nota) => nota.fila !== fila),
+    ...copiadas.map((nota) => ({ ...nota, id: crearId(), fila })),
+  ]);
+};
+
+export const vaciarFila = (banco: number, fila: number): void =>
+  cambiarNotas(banco, (notas) => notas.filter((nota) => nota.fila !== fila));
+
+/** Un golpe cada `cada` pasos en la fila (sustituye lo que había), como «Fill each» de FL. */
+export const rellenarFila = (banco: number, fila: number, cada: number): void => {
+  const patron = asegurarPatron(banco);
+  if (patron === null) return;
+  const nuevas = rellenarCada(fila, patron.largo, cada).map((dato) => limitarNota(crearNota(dato)));
+  cambiarNotas(banco, (notas) => [...notas.filter((nota) => nota.fila !== fila), ...nuevas]);
+};
+
+/** Pequeñas variaciones de tiempo y de velocidad en una fila o en todo el patrón. */
+export const humanizarPatron = (
+  banco: number,
+  fila: number | null,
+  opciones: OpcionesHumanizar,
+): void => {
+  if (asegurarPatron(banco) === null) return;
+  cambiarNotas(banco, (notas) =>
+    humanizarNotas(notas, (nota) => fila === null || nota.fila === fila, opciones).map(limitarNota),
+  );
+  mostrarMensaje(fila === null ? 'Patrón humanizado' : `${nombrePad(banco, fila)} humanizado`);
+};
+
+/**
+ * Batería aleatoria con sentido: cada pad hace su papel según su nombre (bombo, caja,
+ * charles…). En una fila o en todos los pads con sonido del grupo. Sustituye lo que había.
+ */
+export const bateriaAleatoriaPatron = (
+  banco: number,
+  fila: number | null,
+  densidad: number,
+  semilla: number = generarSemilla(),
+): void => {
+  const proyecto = $proyecto.get();
+  const patron = asegurarPatron(banco);
+  if (proyecto === null || patron === null) return;
+  const pads = proyecto.pads.bancos[banco] ?? [];
+  const filas =
+    fila === null ? pads.flatMap((pad, indice) => (pad.muestra === null ? [] : [indice])) : [fila];
+  if (filas.length === 0) {
+    mostrarMensaje('No hay pads con sonido en este grupo');
+    return;
+  }
+  const nuevas = filas.flatMap((f) =>
+    bateriaAleatoria(
+      f,
+      rolDePad(pads[f]?.muestra?.nombre ?? ''),
+      patron.largo,
+      densidad,
+      semilla + f * 7919,
+    ).map((dato) => limitarNota(crearNota(dato))),
+  );
+  const cambiadas = new Set(filas);
+  cambiarNotas(banco, (notas) => [...notas.filter((nota) => !cambiadas.has(nota.fila)), ...nuevas]);
+};
+
+/** Patrón anterior o siguiente del grupo (MPD). */
+export const patronVecino = (banco: number, direccion: 1 | -1): void => {
+  const config = configuracion();
+  if (config === null) return;
+  const lista = config.patrones.filter((patron) => patron.banco === banco);
+  if (lista.length === 0) return;
+  const actual = lista.findIndex((patron) => patron.id === config.activos[banco]);
+  const siguiente = lista[(actual + direccion + lista.length) % lista.length];
+  if (siguiente === undefined) return;
+  elegirPatron(banco, siguiente.id);
+  mostrarMensaje(`Grupo ${BANCOS[banco] ?? ''}: patrón ${siguiente.nombre}`);
+};
+
+// --- Playlist (como la de FL Studio) ---
+
+/** Paso de la canción desde el que arranca el Play en modo canción (marcador de la regla). */
+export const $inicioCancion = atom(0);
+/** Paso de la canción que sumar al del reloj (el inicio elegido al dar al Play). */
+let inicioReproduccion = 0;
+
+const modoActual = (): ModoSecuenciador => configuracion()?.modo ?? 'patron';
+
+/** Posición en la canción (en pasos, con decimales), o null si está parado. */
+export const posicionCancion = (): number | null => {
+  const posicion = posicionSonando();
+  return posicion === null ? null : posicion + inicioReproduccion;
+};
+
+export const cambiarModo = (modo: ModoSecuenciador): void => {
+  const config = configuracion();
+  if (config === null || config.modo === modo) return;
+  if (modo === 'cancion' && config.clips.length === 0)
+    mostrarMensaje('La playlist está vacía: pinta patrones en ella para que suene algo');
+  cambiarSecuenciador((actual) => ({ ...actual, modo }));
+};
+
+export const alternarModo = (): void => {
+  cambiarModo(modoActual() === 'cancion' ? 'patron' : 'cancion');
+  mostrarMensaje(modoActual() === 'cancion' ? 'Modo canción' : 'Modo patrón');
+};
+
+const limitarClip = (clip: Clip): Clip => {
+  const largo = Math.round(Math.min(PASOS_PLAYLIST, Math.max(1, clip.largo)));
+  return {
+    ...clip,
+    pista: Math.round(Math.min(PISTAS_PLAYLIST - 1, Math.max(0, clip.pista))),
+    inicio: Math.round(Math.min(PASOS_PLAYLIST - largo, Math.max(0, clip.inicio))),
+    largo,
+  };
+};
+
+/** Pone un clip del patrón (con el largo del patrón) y devuelve su id. */
+export const anadirClip = (patron: string, pista: number, inicio: number): string | null => {
+  const config = configuracion();
+  const datos = config?.patrones.find((p) => p.id === patron);
+  if (config === null || datos === undefined) return null;
+  if (config.clips.length >= CLIPS_MAXIMOS) {
+    mostrarMensaje(`Como mucho ${CLIPS_MAXIMOS} clips en la playlist`);
+    return null;
+  }
+  const clip = limitarClip({
+    id: crearId(),
+    patron,
+    pista,
+    inicio,
+    largo: datos.largo,
+    desfase: 0,
+    silenciado: false,
+  });
+  cambiarSecuenciador((actual) => ({ ...actual, clips: [...actual.clips, clip] }));
+  return clip.id;
+};
+
+/** Copia un clip en otro sitio (⇧ + arrastrar) y devuelve el id de la copia. */
+export const copiarClip = (id: string, pista: number, inicio: number): string | null => {
+  const config = configuracion();
+  const origen = config?.clips.find((c) => c.id === id);
+  if (config === null || origen === undefined || config.clips.length >= CLIPS_MAXIMOS) return null;
+  const copia = limitarClip({ ...origen, id: crearId(), pista, inicio });
+  cambiarSecuenciador((actual) => ({ ...actual, clips: [...actual.clips, copia] }));
+  return copia.id;
+};
+
+export const cambiarClip = (id: string, cambio: Partial<Omit<Clip, 'id' | 'patron'>>): void =>
+  cambiarSecuenciador((config) => ({
+    ...config,
+    clips: config.clips.map((clip) =>
+      clip.id === id ? limitarClip({ ...clip, ...cambio }) : clip,
+    ),
+  }));
+
+export const borrarClips = (ids: ReadonlySet<string>): void => {
+  if (ids.size === 0) return;
+  cambiarSecuenciador((config) => ({
+    ...config,
+    clips: config.clips.filter((clip) => !ids.has(clip.id)),
+  }));
+};
+
+/** Cambia varios clips de una vez (mover una selección): un solo paso de deshacer. */
+export const cambiarClips = (
+  cambios: ReadonlyMap<string, Partial<Omit<Clip, 'id' | 'patron'>>>,
+): void =>
+  cambiarSecuenciador((config) => ({
+    ...config,
+    clips: config.clips.map((clip) => {
+      const cambio = cambios.get(clip.id);
+      return cambio === undefined ? clip : limitarClip({ ...clip, ...cambio });
+    }),
+  }));
+
+/** Corta el clip en `paso`: la segunda mitad sigue el patrón donde se quedó. Devuelve su id. */
+export const cortarClip = (id: string, paso: number): string | null => {
+  const clip = configuracion()?.clips.find((c) => c.id === id);
+  if (clip === undefined || paso <= clip.inicio || paso >= clip.inicio + clip.largo) return null;
+  const patron = configuracion()?.patrones.find((p) => p.id === clip.patron);
+  const corte = paso - clip.inicio;
+  const segunda = limitarClip({
+    ...clip,
+    id: crearId(),
+    inicio: paso,
+    largo: clip.largo - corte,
+    desfase: (clip.desfase + corte) % (patron?.largo ?? 16),
+  });
+  cambiarSecuenciador((config) => ({
+    ...config,
+    clips: [...config.clips.map((c) => (c.id === id ? { ...c, largo: corte } : c)), segunda].slice(
+      0,
+      CLIPS_MAXIMOS,
+    ),
+  }));
+  return segunda.id;
+};
+
+/** Silencia o activa los clips (si alguno suena, se silencian todos). */
+export const alternarSilencioClips = (ids: ReadonlySet<string>): void => {
+  const config = configuracion();
+  if (config === null || ids.size === 0) return;
+  const silenciar = config.clips.some((clip) => ids.has(clip.id) && !clip.silenciado);
+  cambiarSecuenciador((actual) => ({
+    ...actual,
+    clips: actual.clips.map((clip) =>
+      ids.has(clip.id) ? { ...clip, silenciado: silenciar } : clip,
+    ),
+  }));
+};
+
+/** Clips copiados (⌘C), relativos al primero, para pegarlos en otro sitio. */
+let clipsCopiados: Omit<Clip, 'id'>[] = [];
+export const $hayClipsCopiados = atom(false);
+
+export const copiarClips = (ids: ReadonlySet<string>): void => {
+  const elegidos = (configuracion()?.clips ?? []).filter((clip) => ids.has(clip.id));
+  if (elegidos.length === 0) return;
+  const desde = Math.min(...elegidos.map((clip) => clip.inicio));
+  clipsCopiados = elegidos.map(({ id: _id, ...clip }) => ({
+    ...clip,
+    inicio: clip.inicio - desde,
+  }));
+  $hayClipsCopiados.set(true);
+  mostrarMensaje(`${elegidos.length} ${elegidos.length === 1 ? 'clip copiado' : 'clips copiados'}`);
+};
+
+const ponerClips = (datos: readonly Omit<Clip, 'id'>[], desplazamiento: number): string[] => {
+  const config = configuracion();
+  if (config === null) return [];
+  const ids = new Set(config.patrones.map((p) => p.id));
+  const nuevos = datos
+    .filter((dato) => ids.has(dato.patron))
+    .map((dato) => limitarClip({ ...dato, id: crearId(), inicio: dato.inicio + desplazamiento }))
+    .slice(0, Math.max(0, CLIPS_MAXIMOS - config.clips.length));
+  if (nuevos.length === 0) return [];
+  cambiarSecuenciador((actual) => ({ ...actual, clips: [...actual.clips, ...nuevos] }));
+  return nuevos.map((clip) => clip.id);
+};
+
+/** Pega lo copiado a partir de `paso` (el marcador de la regla). Devuelve los ids. */
+export const pegarClips = (paso: number): string[] => ponerClips(clipsCopiados, paso);
+
+/** Copia los clips justo detrás de sí mismos (⌘D). Devuelve los ids de las copias. */
+export const duplicarClips = (ids: ReadonlySet<string>): string[] => {
+  const elegidos = (configuracion()?.clips ?? []).filter((clip) => ids.has(clip.id));
+  if (elegidos.length === 0) return [];
+  const desde = Math.min(...elegidos.map((clip) => clip.inicio));
+  const hasta = Math.max(...elegidos.map((clip) => clip.inicio + clip.largo));
+  return ponerClips(elegidos, hasta - desde);
+};
+
+/**
+ * Hacer único (como en FL): el clip pasa a usar una copia de su patrón, para cambiarlo
+ * sin tocar los demás clips de ese patrón.
+ */
+export const hacerUnico = (id: string): void => {
+  const config = configuracion();
+  const clip = config?.clips.find((c) => c.id === id);
+  const origen = config?.patrones.find((p) => p.id === clip?.patron);
+  if (config === null || clip === undefined || origen === undefined) return;
+  const copia: Patron = {
+    ...origen,
+    id: crearId(),
+    nombre: siguienteNombrePatron(config, origen.banco),
+    notas: origen.notas.map((nota) => ({ ...nota, id: crearId() })),
+  };
+  cambiarSecuenciador((actual) => ({
+    ...actual,
+    patrones: [...actual.patrones, copia],
+    clips: actual.clips.map((c) => (c.id === id ? { ...c, patron: copia.id } : c)),
+    activos: actual.activos.map((activo, banco) => (banco === origen.banco ? copia.id : activo)),
+  }));
+  $bancoVisible.set(origen.banco);
+  mostrarMensaje(`El clip ahora usa ${copia.nombre}, una copia de ${origen.nombre}`);
+};
+
+// --- Pistas de la playlist ---
+
+/** Pistas con solo (como el solo de los pads, no se guarda en el proyecto). */
+export const $solosPistas = atom<ReadonlySet<number>>(new Set());
+
+export const alternarSoloPista = (pista: number, exclusivo = true): void => {
+  const actual = $solosPistas.get();
+  if (actual.has(pista)) {
+    const nuevos = new Set(actual);
+    nuevos.delete(pista);
+    $solosPistas.set(exclusivo ? new Set() : nuevos);
+  } else $solosPistas.set(exclusivo ? new Set([pista]) : new Set([...actual, pista]));
+};
+
+export const alternarSilencioPista = (pista: number): void =>
+  cambiarSecuenciador((config) => ({
+    ...config,
+    pistas: config.pistas.map((p, i) => (i === pista ? { ...p, silenciada: !p.silenciada } : p)),
+  }));
+
+export const renombrarPista = (pista: number, nombre: string): void => {
+  const limpio = nombre.trim().slice(0, 30);
+  if (limpio === '') return;
+  cambiarSecuenciador((config) => ({
+    ...config,
+    pistas: config.pistas.map((p, i) => (i === pista ? { ...p, nombre: limpio } : p)),
+  }));
+};
+
+export const vaciarPlaylist = (): void => {
+  cambiarSecuenciador((config) => ({ ...config, clips: [] }));
+  $inicioCancion.set(0);
+};
+
+/** El Play en modo canción arrancará en este paso. */
+export const empezarCancionEn = (paso: number): void =>
+  $inicioCancion.set(Math.max(0, Math.round(paso)));
+
+/** Elige un patrón desde la playlist: pasa a ser el activo de su grupo y se ve en el rack. */
+export const abrirPatron = (id: string): void => {
+  const patron = configuracion()?.patrones.find((p) => p.id === id);
+  if (patron === undefined) return;
+  elegirPatron(patron.banco, id);
+  $bancoVisible.set(patron.banco);
+};
+
+// --- Exportar ---
+
+export const $exportando = atom(false);
+let temporizadorExportar: ReturnType<typeof setTimeout> | null = null;
+/** Mientras suena la música que se exporta (antes de la cola). */
+let exportandoMusica = false;
+/** Segundos que se sigue grabando al terminar, para las colas de la reverb y el delay. */
+const COLA_EXPORTAR = 2.5;
+
+/**
+ * Exporta lo que suena (la canción en modo canción, o una vuelta de los patrones activos
+ * en modo patrón) grabando la salida del máster en tiempo real, con los efectos. El audio
+ * queda en el panel «Resamplear»: descargar WAV, mandarlo al sampler o al editor.
+ */
+export const exportarAudio = async (): Promise<void> => {
+  const proyecto = $proyecto.get();
+  if (proyecto === null || $exportando.get()) return;
+  const config = proyecto.secuenciador;
+  const enCancion = config.modo === 'cancion';
+  const pasos = enCancion
+    ? largoCancion(config) - $inicioCancion.get()
+    : Math.max(
+        0,
+        ...BANCOS.map((_, banco) => {
+          const patron = patronActivo(config, banco);
+          return patron === undefined || patron.notas.length === 0 ? 0 : patron.largo;
+        }),
+      );
+  if (pasos <= 0) {
+    mostrarMensaje(enCancion ? 'La playlist está vacía' : 'Los patrones activos están vacíos');
+    return;
+  }
+  const estado = $resampleo.get().tipo;
+  if (estado === 'grabando' || estado === 'armado') {
+    mostrarMensaje('Ya se está grabando un resampleo');
+    return;
+  }
+  if ($transporteEnMarcha.get()) transporteStop();
+  $grabando.set(false);
+  const alTocar = $resampleoAlTocar.get();
+  $resampleoAlTocar.set(false);
+  await grabarResampleo();
+  $resampleoAlTocar.set(alTocar);
+  if ($resampleo.get().tipo !== 'grabando') return;
+  $exportando.set(true);
+  iniciar(false);
+  const segundos = (pasos * 60) / bpmDe(proyecto) / PASOS_POR_PULSO;
+  mostrarMensaje(`Exportando ${Math.ceil(segundos)} s en tiempo real…`);
+  exportandoMusica = true;
+  temporizadorExportar = setTimeout(() => transporteStop(), (segundos + 0.15) * 1000);
+};
+
+/** Fin de la música: se sigue grabando la cola de los efectos y se para. */
+const terminarExportar = (): void => {
+  exportandoMusica = false;
+  if (temporizadorExportar !== null) clearTimeout(temporizadorExportar);
+  temporizadorExportar = setTimeout(() => {
+    temporizadorExportar = null;
+    pararResampleo();
+    $exportando.set(false);
+    mostrarMensaje('Exportado: lo tienes en el panel «Resamplear»');
+  }, COLA_EXPORTAR * 1000);
+};
+
+export const cancelarExportar = (): void => {
+  if (temporizadorExportar !== null) clearTimeout(temporizadorExportar);
+  temporizadorExportar = null;
+  exportandoMusica = false;
+  if (!$exportando.get()) return;
+  $exportando.set(false);
+  if ($transporteEnMarcha.get()) transporteStop();
+  pararResampleo();
+};
+
 // --- Arranque ---
 
 let arrancado = false;
@@ -647,6 +1156,16 @@ export const arrancarSecuenciador = (): void => {
       },
       modoPasos: alternarModoPasos,
       modoTeclado: alternarModoTeclado,
+      patronAnterior: () => patronVecino($padElegido.get().banco, -1),
+      patronSiguiente: () => patronVecino($padElegido.get().banco, 1),
+      nuevoPatron: () => {
+        nuevoPatron($padElegido.get().banco);
+        mostrarMensaje('Patrón nuevo');
+      },
+      clonarPatron: () => clonarPatron($padElegido.get().banco),
+      duplicarPatron: () => duplicarPatron($padElegido.get().banco),
+      modoCancion: alternarModo,
+      exportar: () => void exportarAudio(),
     },
   });
 };

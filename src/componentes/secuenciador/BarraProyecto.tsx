@@ -10,10 +10,10 @@ import { cambiarBpm } from '@/stores/secuenciador';
 const claseSelect = 'rounded-md border border-borde-fuerte bg-fondo px-2 py-1 text-sm';
 
 /**
- * Configuración general de la canción: tonalidad, tempo y compás. Cuando haya playlist,
- * irá en su cabecera.
+ * Configuración general de la canción: tonalidad, tempo y compás. Va en la cabecera de
+ * la playlist (`incrustada`) o suelta, como un panel.
  */
-export const BarraProyecto = () => {
+export const BarraProyecto = ({ incrustada = false }: { incrustada?: boolean }) => {
   const proyecto = useStore($proyecto);
   const bpm = proyecto === null ? 90 : bpmDe(proyecto);
   const [textoBpm, setTextoBpm] = useState(String(bpm));
@@ -31,7 +31,11 @@ export const BarraProyecto = () => {
   return (
     <section
       aria-label="Proyecto"
-      className={`${clasePanel} flex flex-wrap items-center gap-x-4 gap-y-2 !space-y-0 !py-2`}
+      className={
+        incrustada
+          ? 'flex flex-wrap items-center gap-x-4 gap-y-2'
+          : `${clasePanel} flex flex-wrap items-center gap-x-4 gap-y-2 !space-y-0 !py-2`
+      }
     >
       <span className="max-w-64 truncate font-semibold" title={proyecto.nombre}>
         {proyecto.nombre}

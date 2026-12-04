@@ -7,7 +7,8 @@ import { PanelEfectos } from '@/componentes/pads/PanelEfectos';
 import { RejillaPads } from '@/componentes/pads/RejillaPads';
 import { PianoRoll } from '@/componentes/secuenciador/PianoRoll';
 import { RackCanales } from '@/componentes/secuenciador/RackCanales';
-import { BarraProyecto } from '@/componentes/secuenciador/BarraProyecto';
+import { Playlist } from '@/componentes/secuenciador/Playlist';
+import { PanelResampleo } from '@/componentes/pads/PanelResampleo';
 import { TransporteSecuenciador } from '@/componentes/secuenciador/TransporteSecuenciador';
 
 const claseEnlace =
@@ -23,8 +24,8 @@ const claseEnlace =
           <span class="font-normal text-texto-suave">· Secuenciador</span>
         </h1>
         <p class="mt-1 text-sm text-texto-suave">
-          Patrones de pasos para los 4 grupos de pads, grabación en directo desde la MPD y kit
-          sintetizado.
+          Patrones de los 4 grupos de pads, playlist, grabación en directo desde la MPD y
+          exportación a audio.
         </p>
       </div>
       <nav aria-label="Secciones" class="flex gap-2">
@@ -52,7 +53,7 @@ const claseEnlace =
         Cargando el secuenciador…
       </p>
     </CabeceraPads>
-    <BarraProyecto client:only="react" />
+    <Playlist client:only="react" />
     <TransporteSecuenciador client:only="react" />
     <div class="grid gap-6 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
       <RackCanales client:only="react" />
@@ -61,6 +62,7 @@ const claseEnlace =
     <PianoRoll client:only="react" />
     <EditorPad client:only="react" />
     <PanelEfectos client:only="react" />
+    <PanelResampleo client:only="react" />
     <Mensaje client:only="react" />
   </main>
 </Base>

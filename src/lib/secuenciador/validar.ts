@@ -13,6 +13,12 @@ import {
   VELOCIDAD_POR_DEFECTO,
   crearConfiguracionSecuenciador,
   crearId,
+  CLIPS_MAXIMOS,
+  PASOS_PLAYLIST,
+  PISTAS_PLAYLIST,
+  crearPistas,
+  MODOS_SECUENCIADOR,
+  type Clip,
   type ConfiguracionSecuenciador,
   type Cuantizacion,
   type Nota,
@@ -121,6 +127,63 @@ const validarPatron = (valor: unknown): Patron | null => {
   };
 };
 
+/**
+ * Clips de la playlist. Los proyectos de antes tenían escenas encadenadas (`cancion`): cada
+ * bloque pasa a ser un clip por grupo, en la pista de su grupo.
+ */
+const validarClips = (valor: Record<string, unknown>, patrones: readonly Patron[]): Clip[] => {
+  const largoDe = new Map(patrones.map((patron) => [patron.id, patron.largo]));
+  if (Array.isArray(valor['clips']))
+    return (valor['clips'] as unknown[])
+      .map((crudo): Clip | null => {
+        if (!esObjeto(crudo)) return null;
+        const patron = crudo['patron'];
+        if (typeof patron !== 'string' || !largoDe.has(patron)) return null;
+        return {
+          id: typeof crudo['id'] === 'string' && crudo['id'] !== '' ? crudo['id'] : crearId(),
+          patron,
+          pista: Math.round(limitar(crudo['pista'], 0, PISTAS_PLAYLIST - 1, 0)),
+          inicio: Math.round(limitar(crudo['inicio'], 0, PASOS_PLAYLIST - 1, 0)),
+          largo: Math.round(limitar(crudo['largo'], 1, PASOS_PLAYLIST, largoDe.get(patron) ?? 16)),
+          desfase: Math.round(limitar(crudo['desfase'], 0, PASOS_MAXIMOS - 1, 0)),
+          silenciado: crudo['silenciado'] === true,
+        };
+      })
+      .filter((clip): clip is Clip => clip !== null)
+      .slice(0, CLIPS_MAXIMOS);
+  // Conversión de la canción por escenas
+  const escenas = new Map<string, unknown[]>();
+  for (const crudo of Array.isArray(valor['escenas']) ? (valor['escenas'] as unknown[]) : [])
+    if (esObjeto(crudo) && typeof crudo['id'] === 'string' && Array.isArray(crudo['patrones']))
+      escenas.set(crudo['id'], crudo['patrones'] as unknown[]);
+  const clips: Clip[] = [];
+  let inicio = 0;
+  for (const crudo of Array.isArray(valor['cancion']) ? (valor['cancion'] as unknown[]) : []) {
+    if (!esObjeto(crudo)) continue;
+    const lista = escenas.get(String(crudo['escena']));
+    if (lista === undefined) continue;
+    const ids = BANCOS.map((_, banco) => lista[banco]).map((id) =>
+      typeof id === 'string' && largoDe.has(id) ? id : null,
+    );
+    const vuelta = Math.max(16, ...ids.map((id) => (id === null ? 0 : (largoDe.get(id) ?? 0))));
+    const largo = vuelta * Math.round(limitar(crudo['repeticiones'], 1, 16, 1));
+    ids.forEach((id, banco) => {
+      if (id !== null)
+        clips.push({
+          id: crearId(),
+          patron: id,
+          pista: banco,
+          inicio,
+          largo,
+          desfase: 0,
+          silenciado: false,
+        });
+    });
+    inicio += largo;
+  }
+  return clips.slice(0, CLIPS_MAXIMOS);
+};
+
 export const validarSecuenciador = (valor: unknown): ConfiguracionSecuenciador => {
   const base = crearConfiguracionSecuenciador();
   if (!esObjeto(valor)) return base;
@@ -129,6 +192,7 @@ export const validarSecuenciador = (valor: unknown): ConfiguracionSecuenciador =
     .filter((patron): patron is Patron => patron !== null);
   const ids = new Set(patrones.map((patron) => patron.id));
   const activos = Array.isArray(valor['activos']) ? (valor['activos'] as unknown[]) : [];
+  const clips = validarClips(valor, patrones);
   const silenciados = Array.isArray(valor['silenciados'])
     ? (valor['silenciados'] as unknown[])
     : [];
@@ -148,5 +212,18 @@ export const validarSecuenciador = (valor: unknown): ConfiguracionSecuenciador =
       return Array.from({ length: PADS_POR_BANCO }, (_, pad) => fila[pad] === true);
     }),
     cuantizacion: validarCuantizacion(valor['cuantizacion']),
+    clips,
+    pistas: crearPistas().map((pista, indice) => {
+      const crudo = Array.isArray(valor['pistas']) ? (valor['pistas'] as unknown[])[indice] : null;
+      if (!esObjeto(crudo)) return pista;
+      return {
+        nombre:
+          typeof crudo['nombre'] === 'string' && crudo['nombre'].trim() !== ''
+            ? crudo['nombre'].slice(0, 30)
+            : pista.nombre,
+        silenciada: crudo['silenciada'] === true,
+      };
+    }),
+    modo: MODOS_SECUENCIADOR.find((modo) => modo === valor['modo']) ?? 'patron',
   };
 };

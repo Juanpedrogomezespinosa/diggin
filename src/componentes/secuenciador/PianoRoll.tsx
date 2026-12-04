@@ -44,7 +44,7 @@ import {
   cambiarNota,
   cambiarVariasNotas,
   cuantizarPatron,
-  posicionSonando,
+  posicionEnPatron,
 } from '@/stores/secuenciador';
 
 const clasePequeno = `${claseBoton} !px-2 !py-1 !text-xs`;
@@ -125,7 +125,7 @@ type Arrastre =
 /** Vista previa mientras se arrastra: el cambio de cada nota, sin guardarlo todavía. */
 type Vista = ReadonlyMap<string, { inicio: number; tono: number; duracion: number }>;
 
-const usePosicionSonando = (): number | null => {
+const usePosicionSonando = (banco: number): number | null => {
   const sonando = useStore($sonando);
   const [posicion, setPosicion] = useState<number | null>(null);
   useEffect(() => {
@@ -135,12 +135,12 @@ const usePosicionSonando = (): number | null => {
     }
     let fotograma = 0;
     const refrescar = (): void => {
-      setPosicion(posicionSonando());
+      setPosicion(posicionEnPatron(banco));
       fotograma = requestAnimationFrame(refrescar);
     };
     fotograma = requestAnimationFrame(refrescar);
     return () => cancelAnimationFrame(fotograma);
-  }, [sonando]);
+  }, [sonando, banco]);
   return posicion;
 };
 
@@ -162,7 +162,7 @@ let portapapeles: { notas: Omit<Nota, 'id' | 'fila'>[]; largo: number } | null =
 export const PianoRoll = () => {
   const proyecto = useStore($proyecto);
   const elegido = useStore($padElegido);
-  const posicion = usePosicionSonando();
+  const posicion = usePosicionSonando(elegido.banco);
   const [iman, setIman] = useState<IdRejilla>('1/16');
   const [zoomH, setZoomH] = useState<number>(ZOOM_H.minimo);
   const [altoFila, setAltoFila] = useState<number>(ALTO_FILA.porDefecto);
