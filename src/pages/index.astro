@@ -1,83 +1,14 @@
 ---
 import Base from '@/layouts/Base.astro';
-import { PanelHistorial } from '@/componentes/PanelHistorial';
-import { PanelIzquierdo } from '@/componentes/PanelIzquierdo';
-import { PanelLote } from '@/componentes/PanelLote';
-import { PanelPresets } from '@/componentes/PanelPresets';
-import { ResultadoPrompt } from '@/componentes/ResultadoPrompt';
-
-const atajos = [
-  ['⌘/Ctrl + Enter', 'copiar prompt'],
-  ['G', 'copiar y abrir Gemini'],
-  ['S', 'sorpresa'],
-  ['1 / 2', 'pestañas'],
-];
+import { Mensaje } from '@/componentes/Mensaje';
+import { Bienvenida } from '@/componentes/inicio/Bienvenida';
 ---
 
-<Base titulo="Diggin' · Diseña el prompt para crear samples con inteligencia artificial">
-  <!-- En móvil, el padding inferior deja sitio a la barra fija de "Copiar prompt" -->
-  <main class="mx-auto max-w-7xl space-y-6 px-4 pt-8 pb-28 lg:pb-8">
-    <header class="flex flex-wrap items-end justify-between gap-3">
-      <div>
-        <h1 class="text-3xl font-bold tracking-tight">
-          Diggin<span class="text-acento">'</span>
-        </h1>
-        <p class="mt-1 text-sm text-texto-suave">
-          Diseña el prompt para crear samples con inteligencia artificial.
-        </p>
-      </div>
-      <nav aria-label="Secciones" class="order-last w-full lg:order-none lg:w-auto">
-        <a
-          href="/sampler"
-          class="inline-block rounded-md border border-borde-fuerte bg-superficie px-3 py-1.5 text-sm font-medium text-texto transition-colors hover:bg-superficie-alta"
-        >
-          Sampler →
-        </a>
-        <a
-          href="/editor"
-          class="ml-2 inline-block rounded-md border border-borde-fuerte bg-superficie px-3 py-1.5 text-sm font-medium text-texto transition-colors hover:bg-superficie-alta"
-        >
-          Editor →
-        </a>
-        <a
-          href="/pads"
-          class="ml-2 inline-block rounded-md border border-borde-fuerte bg-superficie px-3 py-1.5 text-sm font-medium text-texto transition-colors hover:bg-superficie-alta"
-        >
-          Pads →
-        </a>
-        <a
-          href="/secuenciador"
-          class="ml-2 inline-block rounded-md border border-borde-fuerte bg-superficie px-3 py-1.5 text-sm font-medium text-texto transition-colors hover:bg-superficie-alta"
-        >
-          Secuenciador →
-        </a>
-      </nav>
-      <ul
-        class="hidden flex-wrap gap-x-4 gap-y-1 text-xs text-texto-suave lg:flex"
-        aria-label="Atajos de teclado"
-      >
-        {atajos.map(([tecla, accion]) => (
-          <li>
-            <kbd class="rounded border border-borde-fuerte bg-panel px-1.5 py-0.5 font-mono text-texto">
-              {tecla}
-            </kbd>{' '}
-            {accion}
-          </li>
-        ))}
-      </ul>
-    </header>
-
-    <div class="grid gap-6 lg:grid-cols-2">
-      <PanelIzquierdo client:load />
-      <div class="lg:sticky lg:top-6 lg:self-start">
-        <ResultadoPrompt client:load />
-      </div>
-    </div>
-
-    <PanelLote client:load />
-
-    <PanelPresets client:load />
-
-    <PanelHistorial client:load />
-  </main>
+<Base titulo="Diggin' · Diseña el sample, córtalo y monta el beat">
+  <Bienvenida client:only="react">
+    <p slot="fallback" class="p-12 text-center text-sm text-texto-suave">
+      Cargando…
+    </p>
+  </Bienvenida>
+  <Mensaje client:only="react" />
 </Base>

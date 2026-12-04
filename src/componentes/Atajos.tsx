@@ -3,6 +3,7 @@ import { generarSemilla } from '@/lib/aleatorio';
 import { copiarPromptActual } from '@/stores/acciones';
 import { aplicarSorpresa } from '@/stores/generador';
 import { $pestana, mostrarMensaje } from '@/stores/interfaz';
+import { tecladoDe } from '@/stores/ventanas';
 
 /** Tipos de input en los que sí se escribe texto: ahí no se interceptan las teclas sueltas. */
 const INPUTS_SIN_TEXTO = ['checkbox', 'radio', 'range', 'button', 'submit', 'reset'];
@@ -24,6 +25,8 @@ const estaEscribiendo = (objetivo: EventTarget | null): boolean => {
 export const Atajos = () => {
   useEffect(() => {
     const alPulsar = (evento: KeyboardEvent): void => {
+      // En el estudio, las teclas son de la ventana con teclado propio que esté delante
+      if (!tecladoDe('prompts')) return;
       if ((evento.metaKey || evento.ctrlKey) && evento.key === 'Enter') {
         evento.preventDefault();
         void copiarPromptActual(false);

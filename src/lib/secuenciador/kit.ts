@@ -2,6 +2,8 @@
 // OfflineAudioContext y se guarda en caché. Sin samples ni licencias. En los pads, una
 // muestra del kit tiene `audio: "kit:<id>"` y no pasa por el tempo ni el tono del proyecto.
 
+import { RECORTE_COMPLETO, type Pad } from '@/lib/pads/formato';
+
 export const PREFIJO_KIT = 'kit:';
 
 export const SONIDOS_KIT = [
@@ -288,3 +290,22 @@ export const sonidoKit = (audio: string): Promise<AudioBuffer> | null => {
 };
 
 export const duracionKit = (id: IdSonidoKit): number => RECETAS[id].duracion;
+
+/** Los 16 pads de un grupo con el kit (los charles se cortan entre sí, como en una caja de ritmos). */
+export const padsConKit = (pads: readonly Pad[]): Pad[] =>
+  pads.map((pad, indice) => {
+    const sonido = SONIDOS_KIT[indice];
+    if (sonido === undefined) return pad;
+    return {
+      ...pad,
+      recorte: RECORTE_COMPLETO,
+      grupo: sonido.id === 'charlesCerrado' || sonido.id === 'charlesAbierto' ? 8 : 0,
+      muestra: {
+        corte: '',
+        audio: `${PREFIJO_KIT}${sonido.id}`,
+        inicio: 0,
+        fin: duracionKit(sonido.id),
+        nombre: sonido.nombre,
+      },
+    };
+  });

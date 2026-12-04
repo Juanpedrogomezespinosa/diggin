@@ -3,9 +3,17 @@ import { useEffect, useRef } from 'react';
 import { BarraProyecto } from '@/componentes/secuenciador/BarraProyecto';
 import { usePosicion } from '@/componentes/secuenciador/usePosicion';
 import { claseBoton } from '@/componentes/ui/clases';
+import { abrirTutorial } from '@/stores/tutorial';
 import { PASOS_POR_PULSO } from '@/lib/secuenciador/formato';
 import { $cargandoPads, $resampleo, arrancarPaginaPads, bpmDe } from '@/stores/pads';
-import { $estadoCarga, $idProyecto, $proyecto, $proyectos, abrirProyecto } from '@/stores/sampler';
+import {
+  $estadoCarga,
+  $idProyecto,
+  $proyecto,
+  $proyectos,
+  abrirProyecto,
+  arrancarEstudio,
+} from '@/stores/sampler';
 import {
   $exportando,
   $grabando,
@@ -24,6 +32,7 @@ import {
   $ventanasOcultas,
   IDS_VENTANA,
   VENTANAS,
+  abrirVentana,
   alternarOcultas,
   alternarVentana,
   atajoVentana,
@@ -41,13 +50,11 @@ const TEXTO_BOTON: Record<(typeof IDS_VENTANA)[number], string> = {
   efectos: 'Mezclador',
   transporte: 'Grabación y MPD',
   resampleo: 'Resamplear',
+  sampler: 'Sampler',
+  editor: 'Editor',
+  prompts: 'Prompts',
+  midi: 'MIDI',
 };
-
-const ENLACES = [
-  { href: '/', texto: 'Generador' },
-  { href: '/sampler', texto: 'Sampler' },
-  { href: '/editor', texto: 'Editor' },
-] as const;
 
 const duracionTexto = (segundos: number): string => {
   const minutos = Math.floor(segundos / 60);
@@ -61,7 +68,7 @@ const esCampoDeTexto = (objetivo: EventTarget | null): boolean =>
 /**
  * Barra de arriba del escritorio, como la de FL Studio: proyecto, transporte con el
  * selector Patrón / Canción, tempo, tonalidad y compás, y los botones de las ventanas
- * (F5 despeja la playlist; F6, F7 y F9 abren y cierran su ventana).
+ * (F5 despeja la playlist; F6, F7, F8, F9 y F10 abren y cierran su ventana).
  */
 export const BarraEscritorio = () => {
   const proyecto = useStore($proyecto);
@@ -82,7 +89,19 @@ export const BarraEscritorio = () => {
   const posicion = usePosicion(true, enCancion);
 
   useEffect(() => {
-    void arrancarPaginaPads();
+    void (async () => {
+      await arrancarPaginaPads();
+      // Sin proyecto no hay estudio: a la bienvenida, a crear o importar uno
+      if (!(await arrancarEstudio())) {
+        window.location.replace('/');
+        return;
+      }
+      // Las direcciones viejas (/sampler, /editor…) llegan con la ventana que abrir
+      const pedida = new URLSearchParams(window.location.search).get('ventana');
+      const id = IDS_VENTANA.find((candidata) => candidata === pedida);
+      if (id !== undefined) abrirVentana(id);
+      if (window.location.search !== '') window.history.replaceState(null, '', '/estudio');
+    })();
     // Teclas de función, como en FL (en el Mac casi no se usan para otra cosa)
     const alPulsar = (evento: KeyboardEvent): void => {
       if (esCampoDeTexto(evento.target) || evento.metaKey || evento.ctrlKey || evento.altKey)
@@ -118,13 +137,9 @@ export const BarraEscritorio = () => {
       <span className="text-lg font-bold tracking-tight">
         Diggin<span className="text-acento">'</span>
       </span>
-      <nav aria-label="Otras secciones" className="flex gap-1">
-        {ENLACES.map((enlace) => (
-          <a key={enlace.href} href={enlace.href} className={clasePequeno}>
-            {enlace.texto}
-          </a>
-        ))}
-      </nav>
+      <a href="/" className={clasePequeno} title="Bienvenida: proyecto nuevo, importar o recientes">
+        ⌂ Inicio
+      </a>
       <select
         className="max-w-56 rounded-md border border-borde-fuerte bg-fondo px-2 py-1 text-xs"
         value={idProyecto ?? ''}
@@ -136,13 +151,11 @@ export const BarraEscritorio = () => {
         }}
       >
         <option value="" disabled>
-          {proyectos.length === 0
-            ? 'No hay proyectos: crea uno en el sampler'
-            : 'Elige un proyecto…'}
+          {proyectos.length === 0 ? 'No hay proyectos' : 'Elige un proyecto…'}
         </option>
         {proyectos.map((resumen) => (
           <option key={resumen.id} value={resumen.id}>
-            {resumen.nombre} ({resumen.cortes} cortes)
+            {resumen.nombre}
           </option>
         ))}
       </select>
@@ -244,6 +257,15 @@ export const BarraEscritorio = () => {
           className={`${clasePequeno} ${ocultas ? claseActivo : ''}`}
         >
           Playlist <span className="font-mono text-[10px] text-texto-suave">F5</span>
+        </button>
+        <button
+          type="button"
+          onClick={abrirTutorial}
+          title="Vuelve a ver el tutorial"
+          aria-label="Tutorial"
+          className={clasePequeno}
+        >
+          ?
         </button>
         {IDS_VENTANA.map((id) => {
           const abierta = ventanas[id].abierta && !ocultas;

@@ -24,6 +24,9 @@ import {
   type Recorte,
   type Transformacion,
   type Tempo,
+  INSTRUMENTOS_PROYECTO,
+  LARGO_NOTAS_PROYECTO,
+  type InstrumentoProyecto,
 } from '@/lib/proyecto/formato';
 
 /** Sin tonalidad guardada (proyectos de antes), se toma la del prompt. */
@@ -216,6 +219,12 @@ export const validarProyecto = (valor: unknown): ResultadoValidacion => {
       formato: FORMATO_PROYECTO,
       version: VERSION_PROYECTO,
       nombre: texto(valor['nombre'], 'Proyecto sin nombre').trim() || 'Proyecto sin nombre',
+      notas: texto(valor['notas'], '').slice(0, LARGO_NOTAS_PROYECTO),
+      instrumentos: lista(valor['instrumentos']).filter(
+        (instrumento, indice, todos): instrumento is InstrumentoProyecto =>
+          (INSTRUMENTOS_PROYECTO as readonly unknown[]).includes(instrumento) &&
+          todos.indexOf(instrumento) === indice,
+      ),
       creadoEn,
       modificadoEn: fecha(valor['modificadoEn'], creadoEn),
       diggin,

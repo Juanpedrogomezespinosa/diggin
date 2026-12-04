@@ -47,6 +47,7 @@ import {
 import { $padElegido, bpmDe, escucharGolpes, faderesABuses, nivelMezcla } from '@/stores/pads';
 import { EditorEfecto } from '@/componentes/mezcla/EditorEfecto';
 import { $proyecto } from '@/stores/sampler';
+import { tecladoDe } from '@/stores/ventanas';
 
 // Mesa de mezclas como la de FL: una tira por pista (fader, medidor, panorama, mute y
 // solo) y, a la derecha, lo de la pista elegida: sus 8 huecos de efecto, su salida y sus
@@ -738,6 +739,8 @@ export const MesaMezclas = () => {
       if (destino !== null) enlazarPad(lugar.banco, lugar.indice, destino);
     });
     const alPulsar = (evento: KeyboardEvent): void => {
+      // En el estudio, las teclas son de la ventana con teclado propio que esté delante
+      if (!tecladoDe(null)) return;
       const objetivo = evento.target;
       if (
         objetivo instanceof HTMLElement &&

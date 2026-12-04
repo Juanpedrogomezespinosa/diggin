@@ -36,14 +36,10 @@ import {
   type Grabadora,
 } from '@/lib/editor/grabar';
 import { duracionDe, type Sonido } from '@/lib/editor/operaciones';
-import {
-  guardarAudio,
-  guardarTraspaso,
-  pedirPersistencia,
-  recogerTraspaso,
-} from '@/lib/proyecto/almacen';
+import { guardarAudio, pedirPersistencia } from '@/lib/proyecto/almacen';
 import { descargarArchivo } from '@/lib/proyecto/archivo';
 import { mostrarMensaje } from '@/stores/interfaz';
+import { registrarReceptor, traspasar } from '@/stores/traspasos';
 
 // Estado del editor de audio (/editor), compartido entre sus islas.
 
@@ -344,28 +340,13 @@ export const borrarEdicion = async (id: string): Promise<void> => {
   await refrescarEdiciones();
 };
 
-/**
- * Al cargar la página: si llega un audio del sampler ("Editar en el editor"), se crea una
- * edición con él; si no, se reabre la última.
- */
+/** Al abrir el estudio se reabre la última edición. */
 export const arrancarEditor = async (): Promise<void> => {
+  // Lo que llega del sampler o de un resampleo se abre como edición nueva
+  registrarReceptor('editor', async (archivo, nombre) => {
+    await crearDesdeArchivo(archivo, `${nombre}.wav`, nombre);
+  });
   await refrescarEdiciones();
-  const parametros = new URLSearchParams(window.location.search);
-  const idTraspaso = parametros.get('traspaso');
-  if (idTraspaso !== null) {
-    // Se quita de la URL para que al recargar no se intente recoger otra vez
-    window.history.replaceState(null, '', window.location.pathname);
-    try {
-      const traspaso = await recogerTraspaso(idTraspaso);
-      if (traspaso !== null) {
-        await crearDesdeArchivo(traspaso.archivo, `${traspaso.nombre}.wav`, traspaso.nombre);
-        return;
-      }
-    } catch {
-      // Si no está, se sigue como siempre
-    }
-    mostrarMensaje('No ha llegado el audio del sampler. Vuelve a intentarlo desde allí.');
-  }
   const actual = leerJson(CLAVE_EDICION_ACTUAL);
   if (typeof actual === 'string' && $ediciones.get().some((resumen) => resumen.id === actual)) {
     await abrirEdicion(actual);
@@ -625,8 +606,7 @@ export const enviarAlSampler = async (): Promise<void> => {
   if (wav === null) return;
   pararReproduccion();
   try {
-    const id = await guardarTraspaso({ nombre: edicion.nombre, archivo: wav });
-    window.location.href = `/sampler?traspaso=${encodeURIComponent(id)}`;
+    await traspasar('sampler', wav, edicion.nombre);
   } catch {
     mostrarMensaje('No se ha podido pasar el audio al sampler.');
   }

@@ -1,7 +1,7 @@
 import { strToU8, zipSync, type Zippable } from 'fflate';
 import { atom } from 'nanostores';
 import { generarSemilla, limitarSemilla } from '@/lib/aleatorio';
-import { escribirJson, leerHistorial, leerJson } from '@/lib/almacenamiento';
+import { escribirJson, leerJson } from '@/lib/almacenamiento';
 import {
   DURACION_MINIMA_CORTE,
   MAXIMO_CORTES,
@@ -46,9 +46,7 @@ import {
   guardarProyecto,
   leerProyecto,
   listarProyectos,
-  guardarTraspaso,
   pedirPersistencia,
-  recogerTraspaso,
   renombrarProyectoGuardado,
   type ResumenProyecto,
 } from '@/lib/proyecto/almacen';
@@ -79,7 +77,10 @@ import {
   BPM_SAMPLER_MINIMO as BPM_DESTINO_MINIMO,
   SEMITONOS_MAXIMOS,
   TRANSFORMACION_NEUTRA,
+  LARGO_NOTAS_PROYECTO,
+  type InstrumentoProyecto,
 } from '@/lib/proyecto/formato';
+import { padsConKit } from '@/lib/secuenciador/kit';
 import {
   BANCOS,
   PADS_POR_BANCO,
@@ -89,8 +90,8 @@ import {
 } from '@/lib/pads/formato';
 import type { ConfiguracionSecuenciador } from '@/lib/secuenciador/formato';
 import type { Tonalidad } from '@/lib/musica/teoria';
-import { resumenFiltros } from '@/lib/resumen';
 import { mostrarMensaje } from '@/stores/interfaz';
+import { registrarReceptor, traspasar } from '@/stores/traspasos';
 
 // Estado del sampler compartido entre sus islas.
 
@@ -331,26 +332,6 @@ const reiniciarEdicion = (): void => {
   $pilaDeshacer.set([]);
 };
 
-/** Empieza un proyecto con el prompt de una entrada del historial, a la espera del audio. */
-const iniciarDesdeHistorial = (idHistorial: string): boolean => {
-  const entrada = leerHistorial().find((candidata) => candidata.id === idHistorial);
-  if (entrada === undefined) {
-    mostrarMensaje('No se ha encontrado esa entrada del historial');
-    return false;
-  }
-  $idProyecto.set(null);
-  $proyecto.set(
-    crearProyecto(resumenFiltros(entrada.filtros), {
-      idHistorial,
-      prompt: entrada.prompt,
-      filtros: entrada.filtros,
-    }),
-  );
-  $archivos.set(new Map());
-  reiniciarEdicion();
-  return true;
-};
-
 // --- Guardado automático en el navegador ---
 
 /** Último proyecto abierto, para volver a él al entrar o recargar. */
@@ -372,13 +353,13 @@ export const refrescarProyectos = async (): Promise<void> => {
   }
 };
 
-/** Guarda ya el proyecto abierto. Solo se guardan los proyectos que tienen audio. */
+/** Guarda ya el proyecto abierto (con o sin audio). */
 export const guardarAhora = async (): Promise<void> => {
   if (guardadoPendiente !== null) clearTimeout(guardadoPendiente);
   guardadoPendiente = null;
   const id = $idProyecto.get();
   const proyecto = $proyecto.get();
-  if (id === null || proyecto === null || proyecto.audios.length === 0) return;
+  if (id === null || proyecto === null) return;
   const version = versionCambios;
   try {
     await guardarProyecto(id, proyecto);
@@ -413,7 +394,7 @@ const guardarCopiaSalida = (): void => {
   const id = $idProyecto.get();
   const proyecto = $proyecto.get();
   const sinGuardar = versionCambios !== versionGuardada;
-  if (!sinGuardar || id === null || proyecto === null || proyecto.audios.length === 0) return;
+  if (!sinGuardar || id === null || proyecto === null) return;
   escribirJson(CLAVE_COPIA_SALIDA, { id, proyecto });
 };
 
@@ -438,6 +419,10 @@ const recuperarCopiaSalida = async (): Promise<void> => {
 
 if (typeof window !== 'undefined') {
   $proyecto.listen(programarGuardado);
+  // Lo que llega del editor o de un resampleo pasa a ser el audio del sampler del proyecto
+  registrarReceptor('sampler', (archivo, nombre) =>
+    cargarAudio(new File([archivo], `${nombre}.wav`, { type: 'audio/wav' })),
+  );
   // Al cerrar o cambiar de página: copia al momento y, por si da tiempo, guardado normal
   window.addEventListener('pagehide', () => {
     guardarCopiaSalida();
@@ -483,6 +468,102 @@ export const abrirProyecto = async (id: string): Promise<boolean> => {
     return false;
   }
 };
+
+/** Descarga como .diggin un proyecto guardado en el navegador, sin abrirlo. */
+export const exportarProyectoGuardado = async (id: string): Promise<void> => {
+  try {
+    await guardarAhora();
+    const guardado = await leerProyecto(id);
+    if (guardado === null) {
+      mostrarMensaje('No se ha podido leer el proyecto.');
+      return;
+    }
+    const bytes = new Map<string, Uint8Array>();
+    for (const [idAudio, archivo] of guardado.archivos) {
+      bytes.set(idAudio, new Uint8Array(await archivo.arrayBuffer()));
+    }
+    const zip = empaquetarProyecto(guardado.proyecto, bytes);
+    const nombre = nombreArchivoSeguro(guardado.proyecto.nombre, EXTENSION_PROYECTO.slice(1));
+    descargarArchivo(
+      new Blob([zip as Uint8Array<ArrayBuffer>], { type: TIPO_MIME_PROYECTO }),
+      nombre,
+    );
+    mostrarMensaje(`Descargado "${nombre}"`);
+  } catch {
+    mostrarMensaje('No se ha podido exportar el proyecto.');
+  }
+};
+
+/** Lo que pide el formulario de proyecto nuevo de la bienvenida. */
+export type DatosProyectoNuevo = {
+  nombre: string;
+  bpm: number;
+  pulsosPorCompas: number;
+  tonalidad: Tonalidad;
+  /** La plantilla de grupos por colores, o la mesa vacía. */
+  plantillaMezcla: boolean;
+  /** El kit 808/909 en el grupo A. */
+  kit: boolean;
+  notas: string;
+  instrumentos: InstrumentoProyecto[];
+};
+
+/** Crea un proyecto vacío (sin audio), lo deja abierto y guardado, y devuelve su id. */
+export const crearProyectoNuevo = async (datos: DatosProyectoNuevo): Promise<string> => {
+  await guardarAhora();
+  detenerCorte();
+  const base = crearProyecto(
+    datos.nombre.trim().slice(0, LARGO_NOMBRE_PROYECTO) || 'Proyecto sin nombre',
+  );
+  const proyecto: Proyecto = {
+    ...base,
+    notas: datos.notas.slice(0, LARGO_NOTAS_PROYECTO),
+    instrumentos: datos.instrumentos,
+    tempo: { bpm: datos.bpm, pulsosPorCompas: datos.pulsosPorCompas },
+    tonalidad: datos.tonalidad,
+    // El tempo del proyecto: el sampler puede detectar otro en su audio sin cambiarlo
+    secuenciador: { ...base.secuenciador, bpm: datos.bpm },
+    pads: {
+      ...base.pads,
+      bancos: base.pads.bancos.map((lista, banco) =>
+        banco === 0 && datos.kit ? padsConKit(lista) : lista,
+      ),
+      mezclador: datos.plantillaMezcla
+        ? base.pads.mezclador
+        : { pistas: [], master: base.pads.mezclador.master },
+    },
+  };
+  const id = crearId();
+  $idProyecto.set(id);
+  $archivoDiggin.set(null);
+  $archivos.set(new Map());
+  $proyecto.set(proyecto);
+  reiniciarEdicion();
+  recordarActual(id);
+  await guardarAhora();
+  return id;
+};
+
+/**
+ * Al entrar en el estudio: abre el proyecto de la dirección (?proyecto=) o el último que
+ * se abrió. false si no hay ninguno (entonces se vuelve a la bienvenida).
+ */
+let arranque: Promise<boolean> | null = null;
+export const arrancarEstudio = (): Promise<boolean> => (arranque ??= arrancarUnaVez());
+
+const arrancarUnaVez = async (): Promise<boolean> => {
+  await refrescarProyectos();
+  await recuperarCopiaSalida();
+  const pedido = new URLSearchParams(window.location.search).get('proyecto');
+  const actual = pedido ?? leerJson(CLAVE_PROYECTO_ACTUAL);
+  if (typeof actual !== 'string' || !$proyectos.get().some((resumen) => resumen.id === actual))
+    return false;
+  if ($idProyecto.get() === actual && $proyecto.get() !== null) return true;
+  return abrirProyecto(actual);
+};
+
+/** El proyecto que se abrirá al entrar en el estudio. */
+export const elegirProyectoParaEstudio = (id: string): void => recordarActual(id);
 
 /** Cierra el proyecto abierto (queda guardado) y vuelve a la zona de carga. */
 export const nuevoProyecto = async (): Promise<void> => {
@@ -538,45 +619,9 @@ export const borrarProyecto = async (id: string): Promise<void> => {
   await refrescarProyectos();
 };
 
-/**
- * Arranque de la página. Con ?historial=<id> abre el proyecto de esa entrada (o prepara
- * uno nuevo a la espera del audio); sin él, vuelve al último proyecto abierto.
- */
+/** El sampler arranca con el estudio: abre el proyecto una sola vez. */
 export const arrancarSampler = async (): Promise<void> => {
-  await refrescarProyectos();
-  await recuperarCopiaSalida();
-  const parametros = new URLSearchParams(window.location.search);
-  // Audio que llega del editor ("Enviar al sampler") o de un resampleo de los pads:
-  // proyecto nuevo con él
-  const idTraspaso = parametros.get('traspaso');
-  if (idTraspaso !== null) {
-    window.history.replaceState(null, '', window.location.pathname);
-    const traspaso = await recogerTraspaso(idTraspaso).catch(() => null);
-    if (traspaso !== null) {
-      $proyecto.set(null);
-      $idProyecto.set(null);
-      await cargarAudio(
-        new File([traspaso.archivo], `${traspaso.nombre}.wav`, { type: 'audio/wav' }),
-      );
-      return;
-    }
-    mostrarMensaje('No ha llegado el audio. Vuelve a enviarlo desde el editor o los pads.');
-  }
-  const idHistorial = parametros.get('historial');
-  if (idHistorial !== null) {
-    // Se quita de la URL para que al recargar se abra el proyecto y no uno vacío
-    window.history.replaceState(null, '', window.location.pathname);
-    const existente = $proyectos.get().find((resumen) => resumen.idHistorial === idHistorial);
-    if (existente !== undefined) {
-      if (await abrirProyecto(existente.id)) return;
-    }
-    iniciarDesdeHistorial(idHistorial);
-    return;
-  }
-  const actual = leerJson(CLAVE_PROYECTO_ACTUAL);
-  if (typeof actual === 'string' && $proyectos.get().some((resumen) => resumen.id === actual)) {
-    await abrirProyecto(actual);
-  }
+  await arrancarEstudio();
 };
 
 const EXTENSIONES_AUDIO = /\.(mp3|wav|wave|m4a|mp4|aac|ogg|oga|opus|webm|flac|aif|aiff)$/i;
@@ -628,25 +673,38 @@ export const cargarAudio = async (archivo: File): Promise<void> => {
     recorte: null,
   };
 
-  // Un proyecto a la espera de audio (abierto desde el historial) lo recibe; si ya tenía
-  // audio, se empieza otro proyecto y el anterior queda guardado en la lista
+  // Con un proyecto abierto, el audio pasa a ser el del sampler de ese proyecto. Si ya
+  // tenía otro, sus cortes se van, pero los pads que lo usan lo conservan (y su audio)
   await guardarAhora();
   const actual = $proyecto.get();
-  const esperandoAudio = actual !== null && actual.audios.length === 0;
-  const base = esperandoAudio ? actual : crearProyecto(nombreSinExtension(archivo.name));
-  const idProyecto = crearId();
+  const base = actual ?? crearProyecto(nombreSinExtension(archivo.name));
+  const idProyecto = $idProyecto.get() ?? crearId();
   try {
     await guardarAudio(id, archivo);
     void pedirPersistencia();
   } catch {
     mostrarMensaje('No se ha podido guardar el audio en el navegador: si recargas, se perderá.');
   }
-  $idProyecto.set(idProyecto);
-  $archivoDiggin.set(null);
-  recordarActual(idProyecto);
-  $proyecto.set({ ...base, audios: [audio], cortes: [], modificadoEn: new Date().toISOString() });
-  $archivos.set(new Map([[id, archivo]]));
-  olvidarDecodificados(new Set([id]));
+  const enPads = new Set(
+    base.pads.bancos.flatMap((lista) =>
+      lista.flatMap((pad) => (pad.muestra === null ? [] : [pad.muestra.audio])),
+    ),
+  );
+  const conservados = base.audios.filter((viejo) => enPads.has(viejo.id));
+  const archivosConservados = [...$archivos.get()].filter(([idAudio]) => enPads.has(idAudio));
+  if (actual === null) {
+    $idProyecto.set(idProyecto);
+    $archivoDiggin.set(null);
+    recordarActual(idProyecto);
+  }
+  $proyecto.set({
+    ...base,
+    audios: [audio, ...conservados],
+    cortes: [],
+    modificadoEn: new Date().toISOString(),
+  });
+  $archivos.set(new Map([[id, archivo], ...archivosConservados]));
+  olvidarDecodificados(new Set([id, ...archivosConservados.map(([idAudio]) => idAudio)]));
   $estadoCarga.set({ tipo: 'inactivo' });
   reiniciarEdicion();
 
@@ -670,10 +728,7 @@ const manejadores = new Map<string, FileSystemFileHandle>();
 export const guardarDiggin = async (comoNuevo = false): Promise<void> => {
   const id = $idProyecto.get();
   const proyecto = $proyecto.get();
-  if (id === null || proyecto === null || proyecto.audios.length === 0) {
-    mostrarMensaje('Carga un audio antes de guardar el proyecto');
-    return;
-  }
+  if (id === null || proyecto === null) return;
   const nombreSugerido = nombreArchivoSeguro(proyecto.nombre, EXTENSION_PROYECTO.slice(1));
 
   // Con el selector, se pregunta antes de empaquetar: el navegador exige que la
@@ -731,11 +786,6 @@ export const abrirDiggin = async (archivo: File): Promise<void> => {
     $estadoCarga.set({ tipo: 'error', texto: resultado.error });
     return;
   }
-  if (resultado.proyecto.audios.length === 0) {
-    $estadoCarga.set({ tipo: 'error', texto: 'El proyecto no tiene ningún audio que abrir.' });
-    return;
-  }
-
   const idsNuevos = new Map(resultado.proyecto.audios.map((audio) => [audio.id, crearId()]));
   const nuevoIdDe = (idViejo: string): string => idsNuevos.get(idViejo) ?? idViejo;
   const proyecto: Proyecto = {
@@ -1543,11 +1593,11 @@ export const editarEnEditor = async (idCorte: string | null): Promise<void> => {
   detenerCorte();
   try {
     await guardarAhora();
-    const id = await guardarTraspaso({
-      nombre: corte === undefined ? proyecto.nombre : `${proyecto.nombre} - ${corte.nombre}`,
-      archivo: new Blob([wav], { type: 'audio/wav' }),
-    });
-    window.location.href = `/editor?traspaso=${encodeURIComponent(id)}`;
+    await traspasar(
+      'editor',
+      new Blob([wav], { type: 'audio/wav' }),
+      corte === undefined ? proyecto.nombre : `${proyecto.nombre} - ${corte.nombre}`,
+    );
   } catch {
     mostrarMensaje('No se ha podido pasar el audio al editor.');
   }
@@ -1790,12 +1840,7 @@ export const sonidoDeTramo = async (
   return copia;
 };
 
-/** Arranque de /pads: abre el último proyecto del sampler. */
+/** Los pads arrancan con el estudio: abre el proyecto una sola vez. */
 export const arrancarPads = async (): Promise<void> => {
-  await refrescarProyectos();
-  await recuperarCopiaSalida();
-  const actual = leerJson(CLAVE_PROYECTO_ACTUAL);
-  if (typeof actual === 'string' && $proyectos.get().some((resumen) => resumen.id === actual)) {
-    await abrirProyecto(actual);
-  }
+  await arrancarEstudio();
 };

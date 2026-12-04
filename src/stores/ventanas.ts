@@ -12,6 +12,10 @@ export const IDS_VENTANA = [
   'efectos',
   'transporte',
   'resampleo',
+  'sampler',
+  'editor',
+  'prompts',
+  'midi',
 ] as const;
 export type IdVentana = (typeof IDS_VENTANA)[number];
 
@@ -55,6 +59,14 @@ export const VENTANAS: Record<IdVentana, DatosVentana> = {
     tecla: null,
     porDefecto: ventana(220, 200, 720, 340),
   },
+  sampler: { titulo: 'Sampler', tecla: 'F8', porDefecto: ventana(80, 110, 1200, 680) },
+  editor: { titulo: 'Editor de audio', tecla: 'F10', porDefecto: ventana(120, 130, 1200, 660) },
+  midi: {
+    titulo: 'MIDI, MPD226 e interpretación',
+    tecla: null,
+    porDefecto: ventana(140, 120, 1000, 640),
+  },
+  prompts: { titulo: 'Creador de prompts', tecla: null, porDefecto: ventana(160, 100, 1240, 700) },
 };
 
 /** Tamaño mínimo de una ventana, en píxeles. */
@@ -143,7 +155,24 @@ export const alternarMaximizada = (id: IdVentana): void =>
 
 export const alternarOcultas = (): void => $ventanasOcultas.set(!$ventanasOcultas.get());
 
-/** Teclas de función: F5 despeja la playlist; F6, F7 y F9 abren y cierran su ventana. */
+/**
+ * Ventanas con atajos propios que chocan con los del secuenciador (el espacio, las letras
+ * que tocan los pads): mientras una de ellas está delante, las teclas son suyas.
+ */
+const VENTANAS_CON_TECLADO: readonly IdVentana[] = ['sampler', 'editor', 'prompts'];
+
+/** La ventana con teclado propio que está delante, o null si el teclado es del secuenciador. */
+export const ventanaConTeclado = (): IdVentana | null => {
+  if ($ventanasOcultas.get()) return null;
+  const ventanas = $ventanas.get();
+  const delante = [...$ordenVentanas.get()].reverse().find((id) => ventanas[id].abierta);
+  return delante !== undefined && VENTANAS_CON_TECLADO.includes(delante) ? delante : null;
+};
+
+/** Si las teclas son de esa ventana (null: del secuenciador, los pads y la mesa). */
+export const tecladoDe = (id: IdVentana | null): boolean => ventanaConTeclado() === id;
+
+/** Teclas de función: F5 despeja la playlist; F6 a F10 abren y cierran su ventana. */
 export const atajoVentana = (tecla: string): boolean => {
   if (tecla === 'F5') {
     alternarOcultas();

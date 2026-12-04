@@ -1,0 +1,52 @@
+---
+import Base from '@/layouts/Base.astro';
+import { Mensaje } from '@/componentes/Mensaje';
+import { BarraEscritorio } from '@/componentes/escritorio/BarraEscritorio';
+import { Tutorial } from '@/componentes/escritorio/Tutorial';
+import {
+  VentanaCanales,
+  VentanaEditor,
+  VentanaEditorPad,
+  VentanaEfectos,
+  VentanaMidi,
+  VentanaPads,
+  VentanaPianoRoll,
+  VentanaPrompts,
+  VentanaResampleo,
+  VentanaSampler,
+  VentanaTransporte,
+} from '@/componentes/escritorio/Ventanas';
+import { Playlist } from '@/componentes/secuenciador/Playlist';
+---
+
+<!--
+  El estudio: un proyecto abierto, como en FL Studio. La playlist de fondo y todo lo demás
+  en ventanas flotantes que se abren y cierran encima (F5 despeja, F6 Channel Rack, F7 piano
+  roll, F8 sampler, F9 mezclador, F10 editor). Sin proyecto, se vuelve a la bienvenida.
+  Estas islas usan el audio y el MIDI del navegador: no se renderizan en el servidor.
+-->
+<Base titulo="Diggin' · Estudio">
+  <div class="flex h-screen flex-col overflow-hidden">
+    <BarraEscritorio client:only="react">
+      <p slot="fallback" class="border-b border-borde bg-panel px-3 py-2 text-sm text-texto-suave">
+        Abriendo el proyecto…
+      </p>
+    </BarraEscritorio>
+    <main class="min-h-0 flex-1 p-2">
+      <Playlist client:only="react" escritorio />
+    </main>
+  </div>
+  <VentanaTransporte client:only="react" />
+  <VentanaCanales client:only="react" />
+  <VentanaPads client:only="react" />
+  <VentanaPianoRoll client:only="react" />
+  <VentanaEditorPad client:only="react" />
+  <VentanaEfectos client:only="react" />
+  <VentanaResampleo client:only="react" />
+  <VentanaSampler client:only="react" />
+  <VentanaEditor client:only="react" />
+  <VentanaMidi client:only="react" />
+  <VentanaPrompts client:only="react" />
+  <Tutorial client:only="react" />
+  <Mensaje client:only="react" />
+</Base>

@@ -1,4 +1,24 @@
+import { useEffect } from 'react';
+import { PanelHistorial } from '@/componentes/PanelHistorial';
+import { PanelIzquierdo } from '@/componentes/PanelIzquierdo';
+import { PanelLote } from '@/componentes/PanelLote';
+import { PanelPresets } from '@/componentes/PanelPresets';
+import { ResultadoPrompt } from '@/componentes/ResultadoPrompt';
+import { HistorialEdicion } from '@/componentes/editor/HistorialEdicion';
+import { Herramientas } from '@/componentes/editor/Herramientas';
+import { ListaEdiciones } from '@/componentes/editor/ListaEdiciones';
+import { OndaEditor } from '@/componentes/editor/OndaEditor';
+import { ZonaEditor } from '@/componentes/editor/ZonaEditor';
 import { Ventana } from '@/componentes/escritorio/Ventana';
+import { CortesPads } from '@/componentes/pads/CortesPads';
+import { PanelInterpretacion } from '@/componentes/pads/PanelInterpretacion';
+import { PanelMidi } from '@/componentes/pads/PanelMidi';
+import { ControlesRejilla } from '@/componentes/sampler/ControlesRejilla';
+import { FormaOnda } from '@/componentes/sampler/FormaOnda';
+import { ListaCortes } from '@/componentes/sampler/ListaCortes';
+import { PanelTempoTono } from '@/componentes/sampler/PanelTempoTono';
+import { ZonaCarga } from '@/componentes/sampler/ZonaCarga';
+import { conectarPromptsAlProyecto } from '@/stores/promptsProyecto';
 import { MesaMezclas } from '@/componentes/mezcla/MesaMezclas';
 import { EditorPad } from '@/componentes/pads/EditorPad';
 import { PanelResampleo } from '@/componentes/pads/PanelResampleo';
@@ -23,7 +43,10 @@ export const VentanaPianoRoll = () => (
 
 export const VentanaPads = () => (
   <Ventana id="pads">
-    <RejillaPads />
+    <>
+      <RejillaPads />
+      <CortesPads />
+    </>
   </Ventana>
 );
 
@@ -50,3 +73,54 @@ export const VentanaResampleo = () => (
     <PanelResampleo />
   </Ventana>
 );
+
+export const VentanaSampler = () => (
+  <Ventana id="sampler">
+    <div className="space-y-4 p-3">
+      <ZonaCarga />
+      <ControlesRejilla />
+      <PanelTempoTono />
+      <FormaOnda />
+      <ListaCortes />
+    </div>
+  </Ventana>
+);
+
+export const VentanaEditor = () => (
+  <Ventana id="editor">
+    <div className="space-y-4 p-3">
+      <ZonaEditor />
+      <ListaEdiciones />
+      <OndaEditor />
+      <Herramientas />
+      <HistorialEdicion />
+    </div>
+  </Ventana>
+);
+
+export const VentanaMidi = () => (
+  <Ventana id="midi">
+    <div className="space-y-4 p-3">
+      <PanelInterpretacion />
+      <PanelMidi />
+    </div>
+  </Ventana>
+);
+
+/** El creador de prompts como un plugin más del proyecto. */
+export const VentanaPrompts = () => {
+  useEffect(() => conectarPromptsAlProyecto(), []);
+  return (
+    <Ventana id="prompts">
+      <div className="space-y-4 p-3">
+        <div className="grid gap-4 xl:grid-cols-2">
+          <PanelIzquierdo />
+          <ResultadoPrompt />
+        </div>
+        <PanelLote />
+        <PanelPresets />
+        <PanelHistorial />
+      </div>
+    </Ventana>
+  );
+};
