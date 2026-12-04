@@ -7,6 +7,8 @@ import {
   LIMITES_PAD,
   MODOS_DISPARO,
   PADS_POR_BANCO,
+  RECORTE_COMPLETO,
+  RECORTE_MINIMO,
   TIPOS_EFECTO,
   crearConfiguracionPads,
   crearEfecto,
@@ -17,6 +19,7 @@ import {
   type MuestraPad,
   type Pad,
   type RanuraEfecto,
+  type RecortePad,
 } from '@/lib/pads/formato';
 
 // Valida los pads de un proyecto. Lo que esté dañado vuelve a su valor por defecto; los
@@ -59,11 +62,21 @@ const validarMuestra = (valor: unknown): MuestraPad | null => {
   return { corte, audio, inicio, fin, nombre: typeof nombre === 'string' ? nombre : 'Corte' };
 };
 
+/** Los proyectos de antes del recorte se abren con la muestra entera. */
+const validarRecorte = (valor: unknown): RecortePad => {
+  if (!esObjeto(valor)) return RECORTE_COMPLETO;
+  const limites = { minimo: 0, maximo: 1 };
+  const inicio = numero(valor['inicio'], 0, limites);
+  const fin = numero(valor['fin'], 1, limites);
+  return fin - inicio < RECORTE_MINIMO ? RECORTE_COMPLETO : { inicio, fin };
+};
+
 const validarPad = (valor: unknown): Pad => {
   const base = crearPad();
   if (!esObjeto(valor)) return base;
   return {
     muestra: validarMuestra(valor['muestra']),
+    recorte: validarRecorte(valor['recorte']),
     volumen: numero(valor['volumen'], base.volumen, LIMITES_PAD.volumen),
     pan: numero(valor['pan'], base.pan, LIMITES_PAD.pan),
     semitonos: numero(valor['semitonos'], base.semitonos, LIMITES_PAD.semitonos),

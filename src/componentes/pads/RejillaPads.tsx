@@ -1,11 +1,12 @@
 import { useStore } from '@nanostores/react';
 import { useEffect, useState, type DragEvent, type PointerEvent as EventoPuntero } from 'react';
 import { claseBoton, clasePanel } from '@/componentes/ui/clases';
-import { BANCOS, nombrePad } from '@/lib/pads/formato';
+import { BANCOS, esRecorteCompleto, nombrePad } from '@/lib/pads/formato';
 import { clavePad } from '@/lib/pads/motorPads';
 import {
   $bancoVisible,
   $eligiendoGrupo,
+  $historialPads,
   $interpretacion,
   $padElegido,
   $padsListos,
@@ -15,8 +16,10 @@ import {
   muestraVigente,
   padsEnGrupo,
   pararTodo,
+  deshacerPads,
   ponerGrupoBanco,
   pulsarPad,
+  rehacerPads,
   soltarPad,
   type Lugar,
 } from '@/stores/pads';
@@ -78,13 +81,26 @@ export const RejillaPads = () => {
   const listos = useStore($padsListos);
   const interpretacion = useStore($interpretacion);
   const eligiendo = useStore($eligiendoGrupo);
+  const historial = useStore($historialPads);
   const [encima, setEncima] = useState<number | null>(null);
 
   // Teclado del ordenador
   useEffect(() => {
     const alPulsar = (evento: KeyboardEvent): void => {
-      if (esCampoDeTexto(evento.target) || evento.metaKey || evento.ctrlKey || evento.altKey)
+      if (esCampoDeTexto(evento.target)) return;
+      // ⌘Z / Ctrl+Z deshace; con Mayús (o ⌘Y / Ctrl+Y), rehace
+      if ((evento.metaKey || evento.ctrlKey) && !evento.altKey) {
+        if (evento.code === 'KeyZ') {
+          evento.preventDefault();
+          if (evento.shiftKey) rehacerPads();
+          else deshacerPads();
+        } else if (evento.code === 'KeyY') {
+          evento.preventDefault();
+          rehacerPads();
+        }
         return;
+      }
+      if (evento.metaKey || evento.ctrlKey || evento.altKey) return;
       const indice = TECLAS[evento.code];
       if (indice !== undefined) {
         evento.preventDefault();
@@ -197,6 +213,24 @@ export const RejillaPads = () => {
           <button
             type="button"
             className={`${claseBoton} !px-2 !py-1 !text-xs`}
+            disabled={historial.deshacer === 0}
+            onClick={deshacerPads}
+            title="⌘Z · Deshace cambios en los pads: asignar, repartir, vaciar, ajustes, efectos…"
+          >
+            ↶ Deshacer
+          </button>
+          <button
+            type="button"
+            className={`${claseBoton} !px-2 !py-1 !text-xs`}
+            disabled={historial.rehacer === 0}
+            onClick={rehacerPads}
+            title="⌘⇧Z"
+          >
+            ↷ Rehacer
+          </button>
+          <button
+            type="button"
+            className={`${claseBoton} !px-2 !py-1 !text-xs`}
             onClick={pararTodo}
             title="Esc"
           >
@@ -281,6 +315,9 @@ export const RejillaPads = () => {
                     <span title="El corte ya no existe: suena el tramo guardado">desvinculado</span>
                   )}
                   {pad.reverse && <span>REV</span>}
+                  {muestra !== null && !esRecorteCompleto(pad.recorte) && (
+                    <span title="Recortado dentro del pad">✂</span>
+                  )}
                   {pad.modo === 'bucle' && <span>LOOP</span>}
                   {pad.modo === 'mantener' && <span>GATE</span>}
                   {pad.grupo > 0 && (
@@ -305,7 +342,8 @@ export const RejillaPads = () => {
       <p className="text-center text-xs text-texto-suave">
         Clic o teclas 1-4 / Q-R / A-F / Z-V: tocar (más arriba en el pad, más fuerte) · Mayús +
         clic: elegir sin tocar · [ ]: banco anterior o siguiente · Arrastra un corte a un pad para
-        asignarlo, o un pad a otro para intercambiarlos · Esc: parar todo
+        asignarlo, o un pad a otro para intercambiarlos · ⌘Z / ⌘⇧Z: deshacer y rehacer · Esc: parar
+        todo
       </p>
     </section>
   );

@@ -1,5 +1,6 @@
 import { useStore } from '@nanostores/react';
 import { useState } from 'react';
+import { RecortePad } from '@/componentes/pads/RecortePad';
 import { Deslizador } from '@/componentes/ui/controles';
 import { claseBoton, clasePanel } from '@/componentes/ui/clases';
 import {
@@ -17,11 +18,15 @@ import {
   type Adsr,
 } from '@/lib/pads/formato';
 import {
+  $ajustesCopiados,
   $padElegido,
+  ajustesAlBanco,
   cambiarAdsrBanco,
   cambiarAdsrGlobal,
   cambiarPad,
+  copiarAjustes,
   muestraVigente,
+  pegarAjustes,
   pulsarPad,
   soltarPad,
   vaciarPad,
@@ -80,6 +85,7 @@ type Nivel = (typeof NIVELES)[number];
 export const EditorPad = () => {
   const proyecto = useStore($proyecto);
   const lugar = useStore($padElegido);
+  const copiados = useStore($ajustesCopiados);
   const [nivel, setNivel] = useState<Nivel>('pad');
   if (proyecto === null) return null;
   const pad = proyecto.pads.bancos[lugar.banco]?.[lugar.indice];
@@ -122,6 +128,37 @@ export const EditorPad = () => {
         >
           Vaciar
         </button>
+        <div
+          role="group"
+          aria-label="Ajustes del pad"
+          className="ml-auto flex flex-wrap items-center gap-1"
+          title="Los ajustes son el sonido del pad: volumen, tono, filtro, envolvente, modo, bus… sin la muestra, su recorte ni el grupo"
+        >
+          <button
+            type="button"
+            className={`${claseBoton} !px-2 !py-1 !text-xs`}
+            onClick={() => copiarAjustes(lugar)}
+          >
+            Copiar ajustes
+          </button>
+          <button
+            type="button"
+            className={`${claseBoton} !px-2 !py-1 !text-xs`}
+            disabled={copiados === null}
+            onClick={() => pegarAjustes(lugar)}
+          >
+            {copiados === null
+              ? 'Pegar ajustes'
+              : `Pegar los de ${nombrePad(copiados.desde.banco, copiados.desde.indice)}`}
+          </button>
+          <button
+            type="button"
+            className={`${claseBoton} !px-2 !py-1 !text-xs`}
+            onClick={() => ajustesAlBanco(lugar)}
+          >
+            Ajustes a todo el banco {letraBanco}
+          </button>
+        </div>
       </div>
 
       <label className="block space-y-1 text-sm">
@@ -150,6 +187,8 @@ export const EditorPad = () => {
           </span>
         )}
       </label>
+
+      {muestra !== null && <RecortePad lugar={lugar} recorte={pad.recorte} reverse={pad.reverse} />}
 
       <div className="grid gap-x-6 gap-y-3 md:grid-cols-2">
         <Deslizador

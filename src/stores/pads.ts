@@ -1,6 +1,8 @@
 import { atom } from 'nanostores';
 import { escribirJson, leerJson } from '@/lib/almacenamiento';
+import { codificarWav, nombreArchivoSeguro } from '@/lib/audio/exportarWav';
 import { obtenerContexto } from '@/lib/audio/motor';
+import type { Sonido } from '@/lib/editor/operaciones';
 import {
   BANCOS,
   BUSES,
@@ -10,17 +12,23 @@ import {
   LIMITES_PAD,
   MODOS_DISPARO,
   PADS_POR_BANCO,
+  RECORTE_COMPLETO,
+  RECORTE_MINIMO,
   adsrEfectiva,
+  ajustesDe,
   crearEfecto,
   frecuenciaLog,
+  nombrePad,
   variacion16Niveles,
   type Adsr,
+  type AjustesPad,
   type ConfiguracionPads,
   type Efecto,
   type MuestraPad,
   type Pad,
   type Parametro16Niveles,
   type RanuraEfecto,
+  type RecortePad,
   type TipoEfecto,
 } from '@/lib/pads/formato';
 import { clavePad, crearMotorPads, type MotorPads } from '@/lib/pads/motorPads';
@@ -43,13 +51,23 @@ import {
   type MensajeMidi,
   type PropiedadPad,
 } from '@/lib/pads/midi';
+import {
+  DURACION_MAXIMA_RESAMPLEO,
+  capturarNodo,
+  recortarSilencios,
+  type Captura,
+} from '@/lib/pads/resamplear';
+import { descargarArchivo } from '@/lib/proyecto/archivo';
+import { guardarTraspaso } from '@/lib/proyecto/almacen';
 import type { Proyecto } from '@/lib/proyecto/formato';
 import { mostrarMensaje } from '@/stores/interfaz';
 import {
+  $idProyecto,
   $proyecto,
   arrancarPads,
   asignarCortesAPads,
   cambiarPads,
+  guardarAhora,
   sonidoDeTramo,
 } from '@/stores/sampler';
 
@@ -120,14 +138,16 @@ export const cambiarPad = ({ banco, indice }: Lugar, cambio: (pad: Pad) => Pad):
 };
 
 export const vaciarPad = (lugar: Lugar): void =>
-  cambiarPad(lugar, (pad) => ({ ...pad, muestra: null }));
+  cambiarPad(lugar, (pad) => ({ ...pad, muestra: null, recorte: RECORTE_COMPLETO }));
 
 /** Vacía los 16 pads de un banco (sus ajustes se quedan). */
 export const vaciarBanco = (banco: number): void =>
   cambiarPads((pads) => ({
     ...pads,
     bancos: pads.bancos.map((lista, b) =>
-      b !== banco ? lista : lista.map((pad) => ({ ...pad, muestra: null })),
+      b !== banco
+        ? lista
+        : lista.map((pad) => ({ ...pad, muestra: null, recorte: RECORTE_COMPLETO })),
     ),
   }));
 
@@ -190,6 +210,66 @@ export const alternarPadEnGrupo = (lugar: Lugar): void =>
 
 /** Mientras está activo, tocar un pad (ratón, teclado o MPD) lo mete o lo saca del grupo. */
 export const $eligiendoGrupo = atom(false);
+
+/** Mete todo el banco en su grupo o lo saca, según cómo esté (botón de la MPD). */
+export const alternarUnPadALaVez = (banco: number = $bancoVisible.get()): void => {
+  const proyecto = $proyecto.get();
+  if (proyecto === null) return;
+  const dentro = padsEnGrupo(proyecto, banco) !== PADS_POR_BANCO;
+  ponerGrupoBanco(banco, dentro);
+  mostrarMensaje(`Un pad a la vez en el banco ${BANCOS[banco] ?? ''}: ${dentro ? 'sí' : 'no'}`);
+};
+
+// --- Copiar ajustes ---
+// Los ajustes son el sonido del pad (volumen, tono, filtro, envolvente, bus…), sin su
+// muestra, su recorte ni su grupo de corte.
+
+export const $ajustesCopiados = atom<{ desde: Lugar; ajustes: AjustesPad } | null>(null);
+
+export const copiarAjustes = (lugar: Lugar): void => {
+  const pad = padEn($proyecto.get(), lugar);
+  if (pad === undefined) return;
+  $ajustesCopiados.set({ desde: lugar, ajustes: ajustesDe(pad) });
+  mostrarMensaje(`Ajustes de ${nombrePad(lugar.banco, lugar.indice)} copiados`);
+};
+
+export const pegarAjustes = (lugar: Lugar): void => {
+  const copiados = $ajustesCopiados.get();
+  if (copiados === null) return;
+  cambiarPad(lugar, (pad) => ({ ...pad, ...copiados.ajustes }));
+  mostrarMensaje(
+    `Ajustes de ${nombrePad(copiados.desde.banco, copiados.desde.indice)} pegados en ${nombrePad(lugar.banco, lugar.indice)}`,
+  );
+};
+
+/** Pone los ajustes de un pad en los otros 15 de su banco. */
+export const ajustesAlBanco = (lugar: Lugar): void => {
+  const pad = padEn($proyecto.get(), lugar);
+  if (pad === undefined) return;
+  const ajustes = ajustesDe(pad);
+  cambiarPads((pads) => ({
+    ...pads,
+    bancos: pads.bancos.map((lista, b) =>
+      b !== lugar.banco ? lista : lista.map((otro) => ({ ...otro, ...ajustes })),
+    ),
+  }));
+  mostrarMensaje(
+    `Ajustes de ${nombrePad(lugar.banco, lugar.indice)} en todo el banco ${BANCOS[lugar.banco] ?? ''}`,
+  );
+};
+
+// --- Recorte dentro del pad ---
+
+/** Cambia el recorte del pad, sin dejar que el inicio pase del fin. */
+export const cambiarRecorte = (lugar: Lugar, recorte: RecortePad): void => {
+  const inicio = Math.min(1 - RECORTE_MINIMO, Math.max(0, recorte.inicio));
+  const fin = Math.max(inicio + RECORTE_MINIMO, Math.min(1, recorte.fin));
+  cambiarPad(lugar, (pad) => ({ ...pad, recorte: { inicio, fin } }));
+};
+
+/** Sonido cargado en un pad (sin recorte ni reverse), para dibujar su onda. */
+export const sonidoDePad = ({ banco, indice }: Lugar): AudioBuffer | undefined =>
+  motor?.sonidoDe(clavePad(banco, indice));
 
 /** Intercambia dos pads (arrastrar un pad sobre otro). */
 export const intercambiarPads = (a: Lugar, b: Lugar): void => {
@@ -299,6 +379,7 @@ const actualizarVinculos = (proyecto: Proyecto): void => {
     }),
   );
   if (!cambia) return;
+  sinHistorial = true;
   cambiarPads((pads) => ({
     ...pads,
     bancos: pads.bancos.map((lista) =>
@@ -310,6 +391,76 @@ const actualizarVinculos = (proyecto: Proyecto): void => {
       }),
     ),
   }));
+  sinHistorial = false;
+};
+
+// --- Deshacer ---
+// Se guarda la configuración de los pads antes de cada cambio. Los cambios seguidos (mover
+// un deslizador o un knob de la MPD) cuentan como uno solo.
+
+const LIMITE_HISTORIAL = 100;
+const AGRUPAR_MS = 700;
+
+export const $historialPads = atom<{ deshacer: number; rehacer: number }>({
+  deshacer: 0,
+  rehacer: 0,
+});
+
+let pilaDeshacer: ConfiguracionPads[] = [];
+let pilaRehacer: ConfiguracionPads[] = [];
+let padsAnteriores: ConfiguracionPads | null = null;
+let identidadAnterior: string | null = null;
+let ultimoApunte = 0;
+/** Mientras está activo, los cambios no se apuntan (deshacer, rehacer y vínculos). */
+let sinHistorial = false;
+
+const publicarHistorial = (): void =>
+  $historialPads.set({ deshacer: pilaDeshacer.length, rehacer: pilaRehacer.length });
+
+const apuntarHistorial = (proyecto: Proyecto | null): void => {
+  // Otro proyecto: su historial empieza de cero
+  const identidad = proyecto === null ? null : `${$idProyecto.get() ?? ''}|${proyecto.creadoEn}`;
+  if (identidad !== identidadAnterior) {
+    identidadAnterior = identidad;
+    padsAnteriores = proyecto?.pads ?? null;
+    pilaDeshacer = [];
+    pilaRehacer = [];
+    publicarHistorial();
+    return;
+  }
+  if (proyecto === null || proyecto.pads === padsAnteriores) return;
+  const previos = padsAnteriores;
+  padsAnteriores = proyecto.pads;
+  if (sinHistorial || previos === null) return;
+  const ahora = performance.now();
+  if (ahora - ultimoApunte > AGRUPAR_MS || pilaDeshacer.length === 0) {
+    pilaDeshacer.push(previos);
+    if (pilaDeshacer.length > LIMITE_HISTORIAL) pilaDeshacer.shift();
+  }
+  ultimoApunte = ahora;
+  pilaRehacer = [];
+  publicarHistorial();
+};
+
+const restaurar = (desde: ConfiguracionPads[], hacia: ConfiguracionPads[]): boolean => {
+  const actuales = $proyecto.get()?.pads;
+  const destino = desde.pop();
+  if (actuales === undefined || destino === undefined) return false;
+  hacia.push(actuales);
+  sinHistorial = true;
+  cambiarPads(() => destino);
+  sinHistorial = false;
+  ultimoApunte = 0;
+  publicarHistorial();
+  return true;
+};
+
+export const deshacerPads = (): void => {
+  if (!restaurar(pilaDeshacer, pilaRehacer)) mostrarMensaje('No hay nada que deshacer');
+};
+
+export const rehacerPads = (): void => {
+  if (!restaurar(pilaRehacer, pilaDeshacer)) mostrarMensaje('No hay nada que rehacer');
 };
 
 let ultimaConfiguracion: ConfiguracionPads | null = null;
@@ -334,6 +485,7 @@ export const arrancarPaginaPads = async (): Promise<void> => {
     mostrarMensaje('El navegador no ha podido preparar el audio de los pads.');
     return;
   }
+  $proyecto.subscribe(apuntarHistorial);
   $proyecto.subscribe(alCambiarProyecto);
   await arrancarPads();
   window.setInterval(programar, INTERVALO_PROGRAMADOR_MS);
@@ -391,6 +543,8 @@ export const pulsarPad = (fuente: string, { banco, indice }: Lugar, velocidad: n
     alternarPadEnGrupo({ banco, indice });
     return;
   }
+  // Resampleo armado: empieza a grabar con este golpe
+  if ($resampleo.get().tipo === 'armado') empezarCaptura();
   const { fullLevel, dieciseisNiveles, repeat } = $interpretacion.get();
   const con16 = dieciseisNiveles.activo;
   if (!con16) $padElegido.set({ banco, indice });
@@ -722,6 +876,8 @@ const aplicarDestino = (
         if (destino.que === 'fullLevel') alternarFullLevel();
         else if (destino.que === 'dieciseisNiveles') alternar16Niveles();
         else if (destino.que === 'repeat') alternarRepeat();
+        else if (destino.que === 'unPadALaVez') alternarUnPadALaVez();
+        else if (destino.que === 'resamplear') alternarResampleo();
         else cambiarPad($padElegido.get(), (pad) => ({ ...pad, reverse: !pad.reverse }));
       });
       return;
@@ -841,6 +997,11 @@ const recibirMidi = (datos: Uint8Array, dispositivo: string): void => {
     transporteStop();
     return;
   }
+  // Rec de la MPD en modo MMC: grabar o parar el resampleo
+  if (mensaje.tipo === 'mmc' && mensaje.numero === MMC.grabar) {
+    alternarResampleo();
+    return;
+  }
 
   const esNota = mensaje.tipo === 'notaOn' || mensaje.tipo === 'notaOff';
   if (!esNota && mensaje.tipo !== 'cc') return;
@@ -893,3 +1054,160 @@ const recibirMidi = (datos: Uint8Array, dispositivo: string): void => {
 /** Para las pruebas desde la consola y el monitor: inyecta un mensaje como si llegara de la MPD. */
 export const simularMidi = (datos: number[]): void =>
   recibirMidi(Uint8Array.from(datos), 'simulado');
+
+// --- Resampleo ---
+// Graba lo que suena por los pads, con los efectos de los buses y del máster, como un
+// audio nuevo que se puede escuchar, descargar o mandar al sampler o al editor.
+
+export type EstadoResampleo =
+  | { tipo: 'inactivo' }
+  | { tipo: 'preparando' }
+  /** Esperando al primer golpe de pad para empezar. */
+  | { tipo: 'armado' }
+  | { tipo: 'grabando'; segundos: number; pico: number }
+  | { tipo: 'listo'; segundos: number; nombre: string };
+
+export const $resampleo = atom<EstadoResampleo>({ tipo: 'inactivo' });
+/** Si está activo, la grabación espera al primer golpe de pad (y no graba el silencio). */
+export const $resampleoAlTocar = atom(true);
+export const $escuchandoResampleo = atom(false);
+
+let captura: Captura | null = null;
+let resultado: { sonido: Sonido; wav: Blob } | null = null;
+let fuenteEscucha: AudioBufferSourceNode | null = null;
+/** Para no actualizar la pantalla con cada bloque de 128 muestras. */
+let ultimoAviso = 0;
+let picoPendiente = 0;
+
+const AVISO_MS = 80;
+
+const avanzarResampleo = (segundos: number, pico: number): void => {
+  picoPendiente = Math.max(picoPendiente, pico);
+  const ahora = performance.now();
+  if (ahora - ultimoAviso < AVISO_MS) return;
+  ultimoAviso = ahora;
+  $resampleo.set({ tipo: 'grabando', segundos, pico: picoPendiente });
+  picoPendiente = 0;
+  if (segundos >= DURACION_MAXIMA_RESAMPLEO) pararResampleo();
+};
+
+const empezarCaptura = (): void => {
+  if (captura === null) return;
+  captura.empezar();
+  $resampleo.set({ tipo: 'grabando', segundos: 0, pico: 0 });
+};
+
+/** Prepara la grabación: empieza ya o, con "al tocar", en el primer golpe de pad. */
+export const grabarResampleo = async (): Promise<void> => {
+  const estado = $resampleo.get().tipo;
+  if (motor === null || estado === 'grabando' || estado === 'armado' || estado === 'preparando')
+    return;
+  pararEscuchaResampleo();
+  $resampleo.set({ tipo: 'preparando' });
+  try {
+    captura = await capturarNodo(obtenerContexto(), motor.salida, avanzarResampleo);
+  } catch {
+    $resampleo.set({ tipo: 'inactivo' });
+    mostrarMensaje('El navegador no ha podido preparar la grabación.');
+    return;
+  }
+  if ($resampleoAlTocar.get()) $resampleo.set({ tipo: 'armado' });
+  else empezarCaptura();
+};
+
+const nombreResampleo = (): string => {
+  const proyecto = $proyecto.get();
+  const hora = new Date().toLocaleTimeString('es', { hour: '2-digit', minute: '2-digit' });
+  return `${proyecto?.nombre ?? 'Pads'} - resampleo ${hora}`;
+};
+
+/** Para la grabación y se queda con lo grabado, sin el silencio de los bordes. */
+export const pararResampleo = (): void => {
+  const estado = $resampleo.get().tipo;
+  if (captura === null || (estado !== 'grabando' && estado !== 'armado')) return;
+  const grabado = captura.parar();
+  captura = null;
+  const sonido = estado === 'armado' ? null : recortarSilencios(grabado, $resampleoAlTocar.get());
+  if (sonido === null) {
+    $resampleo.set({ tipo: 'inactivo' });
+    mostrarMensaje(estado === 'armado' ? 'Grabación cancelada' : 'No ha sonado nada: no hay audio');
+    return;
+  }
+  const largo = sonido.canales[0]?.length ?? 0;
+  const segundos = largo / sonido.frecuencia;
+  resultado = {
+    sonido,
+    wav: new Blob([codificarWav(sonido, 0, segundos, 0)], { type: 'audio/wav' }),
+  };
+  $resampleo.set({ tipo: 'listo', segundos, nombre: nombreResampleo() });
+};
+
+/** Botón de grabar (o Rec de la MPD): empieza, o para si ya está grabando o armado. */
+export const alternarResampleo = (): void => {
+  const estado = $resampleo.get().tipo;
+  if (estado === 'grabando' || estado === 'armado') pararResampleo();
+  else void grabarResampleo();
+};
+
+export const pararEscuchaResampleo = (): void => {
+  try {
+    fuenteEscucha?.stop();
+  } catch {
+    // Ya estaba parada
+  }
+  fuenteEscucha = null;
+  $escuchandoResampleo.set(false);
+};
+
+/** Escucha lo grabado directamente por los altavoces (sin pasar por los efectos). */
+export const escucharResampleo = (): void => {
+  if (fuenteEscucha !== null) {
+    pararEscuchaResampleo();
+    return;
+  }
+  if (resultado === null) return;
+  const contexto = obtenerContexto();
+  const { sonido } = resultado;
+  const buffer = new AudioBuffer({
+    length: Math.max(1, sonido.canales[0]?.length ?? 0),
+    numberOfChannels: sonido.canales.length,
+    sampleRate: sonido.frecuencia,
+  });
+  sonido.canales.forEach((canal, indice) => buffer.getChannelData(indice).set(canal));
+  const fuente = contexto.createBufferSource();
+  fuente.buffer = buffer;
+  fuente.connect(contexto.destination);
+  fuente.onended = () => {
+    if (fuenteEscucha === fuente) pararEscuchaResampleo();
+  };
+  fuente.start();
+  fuenteEscucha = fuente;
+  $escuchandoResampleo.set(true);
+};
+
+export const descargarResampleo = (): void => {
+  const estado = $resampleo.get();
+  if (resultado === null || estado.tipo !== 'listo') return;
+  descargarArchivo(resultado.wav, nombreArchivoSeguro(estado.nombre, 'wav'));
+};
+
+/** Manda lo grabado al sampler (proyecto nuevo) o al editor. El proyecto queda guardado. */
+export const mandarResampleo = async (destino: 'sampler' | 'editor'): Promise<void> => {
+  const estado = $resampleo.get();
+  if (resultado === null || estado.tipo !== 'listo') return;
+  pararEscuchaResampleo();
+  pararTodo();
+  try {
+    await guardarAhora();
+    const id = await guardarTraspaso({ nombre: estado.nombre, archivo: resultado.wav });
+    window.location.href = `/${destino}?traspaso=${encodeURIComponent(id)}`;
+  } catch {
+    mostrarMensaje(`No se ha podido pasar el audio al ${destino}.`);
+  }
+};
+
+export const descartarResampleo = (): void => {
+  pararEscuchaResampleo();
+  resultado = null;
+  $resampleo.set({ tipo: 'inactivo' });
+};

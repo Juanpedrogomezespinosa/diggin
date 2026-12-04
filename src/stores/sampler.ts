@@ -80,7 +80,13 @@ import {
   SEMITONOS_MAXIMOS,
   TRANSFORMACION_NEUTRA,
 } from '@/lib/proyecto/formato';
-import { BANCOS, PADS_POR_BANCO, nombrePad, type ConfiguracionPads } from '@/lib/pads/formato';
+import {
+  BANCOS,
+  PADS_POR_BANCO,
+  RECORTE_COMPLETO,
+  nombrePad,
+  type ConfiguracionPads,
+} from '@/lib/pads/formato';
 import { resumenFiltros } from '@/lib/resumen';
 import { mostrarMensaje } from '@/stores/interfaz';
 
@@ -365,7 +371,7 @@ export const refrescarProyectos = async (): Promise<void> => {
 };
 
 /** Guarda ya el proyecto abierto. Solo se guardan los proyectos que tienen audio. */
-const guardarAhora = async (): Promise<void> => {
+export const guardarAhora = async (): Promise<void> => {
   if (guardadoPendiente !== null) clearTimeout(guardadoPendiente);
   guardadoPendiente = null;
   const id = $idProyecto.get();
@@ -538,7 +544,8 @@ export const arrancarSampler = async (): Promise<void> => {
   await refrescarProyectos();
   await recuperarCopiaSalida();
   const parametros = new URLSearchParams(window.location.search);
-  // Audio que llega del editor ("Enviar al sampler"): proyecto nuevo con él
+  // Audio que llega del editor ("Enviar al sampler") o de un resampleo de los pads:
+  // proyecto nuevo con él
   const idTraspaso = parametros.get('traspaso');
   if (idTraspaso !== null) {
     window.history.replaceState(null, '', window.location.pathname);
@@ -551,7 +558,7 @@ export const arrancarSampler = async (): Promise<void> => {
       );
       return;
     }
-    mostrarMensaje('No ha llegado el audio del editor. Vuelve a enviarlo desde allí.');
+    mostrarMensaje('No ha llegado el audio. Vuelve a enviarlo desde el editor o los pads.');
   }
   const idHistorial = parametros.get('historial');
   if (idHistorial !== null) {
@@ -1572,6 +1579,8 @@ export const asignarCorteAPad = (
               ? pad
               : {
                   ...pad,
+                  // Muestra nueva: el recorte del pad vuelve a ser la muestra entera
+                  recorte: RECORTE_COMPLETO,
                   muestra: {
                     corte: corte.id,
                     audio: corte.audio,
@@ -1620,6 +1629,7 @@ export const asignarCortesAPads = (
           ? pad
           : {
               ...pad,
+              recorte: RECORTE_COMPLETO,
               muestra: {
                 corte: corte.id,
                 audio: corte.audio,

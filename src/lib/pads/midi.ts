@@ -143,13 +143,22 @@ export const ETIQUETAS_PROPIEDAD: Record<PropiedadPad, string> = {
   liberacion: 'Liberación',
 };
 
-export const ALTERNABLES = ['fullLevel', 'dieciseisNiveles', 'repeat', 'reverse'] as const;
+export const ALTERNABLES = [
+  'fullLevel',
+  'dieciseisNiveles',
+  'repeat',
+  'reverse',
+  'unPadALaVez',
+  'resamplear',
+] as const;
 export type Alternable = (typeof ALTERNABLES)[number];
 export const ETIQUETAS_ALTERNABLE: Record<Alternable, string> = {
   fullLevel: 'Full Level',
   dieciseisNiveles: '16 Levels',
   repeat: 'Note Repeat',
   reverse: 'Reverse del pad elegido',
+  unPadALaVez: 'Un pad a la vez (banco que se ve)',
+  resamplear: 'Resamplear: grabar / parar',
 };
 
 export const CICLABLES = ['modo', 'filtro', 'bus', 'grupo'] as const;

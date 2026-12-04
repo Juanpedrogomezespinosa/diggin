@@ -19,7 +19,11 @@ registerProcessor('captura-diggin', CapturaDiggin);
 
 let moduloCargado: Promise<void> | null = null;
 
-const cargarModulo = (contexto: AudioContext): Promise<void> => {
+/** Nombre del procesador de captura, para crear el AudioWorkletNode. */
+export const PROCESADOR_CAPTURA = 'captura-diggin';
+
+/** Carga el worklet de captura (una sola vez). También lo usa el resampleo de los pads. */
+export const cargarModulo = (contexto: AudioContext): Promise<void> => {
   moduloCargado ??= (async () => {
     const url = URL.createObjectURL(new Blob([CODIGO_WORKLET], { type: 'text/javascript' }));
     try {
@@ -86,7 +90,7 @@ export const empezarGrabacion = async (
   }
 
   const fuente = contexto.createMediaStreamSource(flujo);
-  const captura = new AudioWorkletNode(contexto, 'captura-diggin', {
+  const captura = new AudioWorkletNode(contexto, PROCESADOR_CAPTURA, {
     numberOfInputs: 1,
     numberOfOutputs: 1,
     channelCountMode: 'explicit',
@@ -119,18 +123,27 @@ export const empezarGrabacion = async (
   return {
     parar: () => {
       liberar();
-      const numeroCanales = Math.max(1, ...bloques.map((bloque) => bloque.length));
-      const canales = Array.from({ length: numeroCanales }, () => new Float32Array(muestras));
-      let posicion = 0;
-      for (const bloque of bloques) {
-        canales.forEach((canal, indice) => {
-          const origen = bloque[indice] ?? bloque[0];
-          if (origen !== undefined) canal.set(origen, posicion);
-        });
-        posicion += bloque[0]?.length ?? 0;
-      }
-      return { frecuencia: contexto.sampleRate, canales };
+      return unirBloques(bloques, muestras, contexto.sampleRate);
     },
     cancelar: liberar,
   };
+};
+
+/** Junta los bloques que manda el worklet en un sonido continuo. */
+export const unirBloques = (
+  bloques: readonly Float32Array[][],
+  muestras: number,
+  frecuencia: number,
+): Sonido => {
+  const numeroCanales = Math.max(1, ...bloques.map((bloque) => bloque.length));
+  const canales = Array.from({ length: numeroCanales }, () => new Float32Array(muestras));
+  let posicion = 0;
+  for (const bloque of bloques) {
+    canales.forEach((canal, indice) => {
+      const origen = bloque[indice] ?? bloque[0];
+      if (origen !== undefined) canal.set(origen, posicion);
+    });
+    posicion += bloque[0]?.length ?? 0;
+  }
+  return { frecuencia, canales };
 };

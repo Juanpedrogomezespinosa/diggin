@@ -63,8 +63,23 @@ export type MuestraPad = {
   nombre: string;
 };
 
+/**
+ * Parte de la muestra que suena, en fracciones de su duración (0 = principio, 1 = final).
+ * Va aparte del corte: recortar en el pad no cambia el corte del sampler.
+ */
+export type RecortePad = { inicio: number; fin: number };
+
+export const RECORTE_COMPLETO: RecortePad = { inicio: 0, fin: 1 };
+
+/** Lo más corto que puede quedar un recorte, en fracción de la muestra. */
+export const RECORTE_MINIMO = 0.005;
+
+export const esRecorteCompleto = (recorte: RecortePad): boolean =>
+  recorte.inicio <= 0 && recorte.fin >= 1;
+
 export type Pad = {
   muestra: MuestraPad | null;
+  recorte: RecortePad;
   /** Volumen en dB (0 = tal cual). */
   volumen: number;
   /** De -1 (izquierda) a 1 (derecha). */
@@ -97,6 +112,7 @@ export const LIMITES_PAD = {
 
 export const crearPad = (): Pad => ({
   muestra: null,
+  recorte: RECORTE_COMPLETO,
   volumen: 0,
   pan: 0,
   semitonos: 0,
@@ -110,6 +126,15 @@ export const crearPad = (): Pad => ({
   adsr: null,
   bus: 'ninguno',
 });
+
+/**
+ * Ajustes de sonido de un pad, para copiarlos a otros: todo menos la muestra, su recorte y
+ * el grupo de corte (que lo lleva "Un pad a la vez").
+ */
+export type AjustesPad = Omit<Pad, 'muestra' | 'recorte' | 'grupo'>;
+
+export const ajustesDe = ({ muestra: _m, recorte: _r, grupo: _g, ...ajustes }: Pad): AjustesPad =>
+  ajustes;
 
 // --- Efectos ---
 

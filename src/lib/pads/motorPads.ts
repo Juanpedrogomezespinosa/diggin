@@ -73,6 +73,10 @@ export type MotorPads = {
   estaSonando: (banco: number, indice: number) => boolean;
   pararTodo: () => void;
   ahora: () => number;
+  /** Sonido cargado en un pad (sin reverse ni recorte), para dibujarlo. */
+  sonidoDe: (clave: string) => AudioBuffer | undefined;
+  /** Salida del máster, ya con los efectos: de aquí se graba el resampleo. */
+  salida: AudioNode;
 };
 
 export const crearMotorPads = async (
@@ -138,6 +142,16 @@ export const crearMotorPads = async (
     }
 
     const buffer = pad.reverse ? alReves(original) : original;
+    // Recorte: al revés, el tramo [inicio, fin] queda en [1 - fin, 1 - inicio]
+    const desdeFraccion = pad.reverse ? 1 - pad.recorte.fin : pad.recorte.inicio;
+    const desplazamiento = Math.max(0, desdeFraccion * buffer.duration);
+    const duracionTramo = Math.max(
+      0.001,
+      Math.min(
+        buffer.duration - desplazamiento,
+        (pad.recorte.fin - pad.recorte.inicio) * buffer.duration,
+      ),
+    );
     const fuente = contexto.createBufferSource();
     fuente.buffer = buffer;
     const semitonos = (variacion?.semitonos ?? 0) + pad.semitonos + pad.afinacion / 100;
@@ -179,11 +193,17 @@ export const crearMotorPads = async (
     panorama.connect(destino);
 
     const sostenida = pad.modo !== 'unaVez';
-    if (pad.modo === 'bucle') fuente.loop = true;
-    fuente.start(t);
+    if (pad.modo === 'bucle') {
+      fuente.loop = true;
+      fuente.loopStart = desplazamiento;
+      fuente.loopEnd = desplazamiento + duracionTramo;
+      fuente.start(t, desplazamiento);
+    } else {
+      fuente.start(t, desplazamiento, duracionTramo);
+    }
     if (pad.modo !== 'bucle') {
       // Al llegar al final del sonido, la liberación termina justo con él
-      const fin = t + buffer.duration / fuente.playbackRate.value;
+      const fin = t + duracionTramo / fuente.playbackRate.value;
       const liberacion = Math.min(adsr.liberacion, Math.max(0, fin - t - ataque));
       if (!sostenida) {
         g.setValueAtTime(adsr.sostenido, Math.max(t + ataque + decaimiento, fin - liberacion));
@@ -235,5 +255,7 @@ export const crearMotorPads = async (
       for (const voz of [...voces]) apagar(voz, contexto.currentTime, CORTE_RAPIDO);
     },
     ahora: () => contexto.currentTime,
+    sonidoDe: (clave) => sonidos.get(clave),
+    salida: ranuras.master.salida,
   };
 };
