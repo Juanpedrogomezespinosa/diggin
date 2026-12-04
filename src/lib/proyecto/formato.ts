@@ -84,10 +84,38 @@ export type Corte = {
   limpio: boolean;
 };
 
+/** Instrumentos que se quieren meter en el proyecto (para los instrumentos nativos). */
+export const INSTRUMENTOS_PROYECTO = [
+  'bajo',
+  'teclas',
+  'sintes',
+  'cuerdas',
+  'vientos',
+  'guitarra',
+  'voces',
+  'atmosferas',
+] as const;
+export type InstrumentoProyecto = (typeof INSTRUMENTOS_PROYECTO)[number];
+export const ETIQUETAS_INSTRUMENTO: Record<InstrumentoProyecto, string> = {
+  bajo: 'Bajo / 808',
+  teclas: 'Teclas (piano, Rhodes…)',
+  sintes: 'Sintetizadores',
+  cuerdas: 'Cuerdas',
+  vientos: 'Vientos',
+  guitarra: 'Guitarra',
+  voces: 'Voces',
+  atmosferas: 'Atmósferas / pads',
+};
+export const LARGO_NOTAS_PROYECTO = 2000;
+
 export type Proyecto = {
   formato: typeof FORMATO_PROYECTO;
   version: number;
   nombre: string;
+  /** La idea del beat, referencias, artista… (texto libre). */
+  notas: string;
+  /** Instrumentos que se quieren meter (los nativos llegarán más adelante). */
+  instrumentos: InstrumentoProyecto[];
   /** Fechas en formato ISO 8601. */
   creadoEn: string;
   modificadoEn: string;
@@ -154,6 +182,8 @@ export const crearProyecto = (nombre: string, diggin: DatosDiggin | null = null)
     formato: FORMATO_PROYECTO,
     version: VERSION_PROYECTO,
     nombre,
+    notas: '',
+    instrumentos: [],
     creadoEn: ahora,
     modificadoEn: ahora,
     diggin,

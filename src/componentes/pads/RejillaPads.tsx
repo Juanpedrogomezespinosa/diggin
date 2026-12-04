@@ -25,6 +25,7 @@ import {
   type Lugar,
 } from '@/stores/pads';
 import { $proyecto, asignarCorteAPad } from '@/stores/sampler';
+import { tecladoDe } from '@/stores/ventanas';
 
 /** Tipos de lo que se arrastra sobre un pad. */
 export const ARRASTRE_CORTE = 'application/x-diggin-corte';
@@ -87,6 +88,8 @@ export const RejillaPads = () => {
   // Teclado del ordenador
   useEffect(() => {
     const alPulsar = (evento: KeyboardEvent): void => {
+      // En el estudio, las teclas son de la ventana con teclado propio que esté delante
+      if (!tecladoDe(null)) return;
       if (esCampoDeTexto(evento.target)) return;
       // ⌘Z / Ctrl+Z deshace; con Mayús (o ⌘Y / Ctrl+Y), rehace
       if ((evento.metaKey || evento.ctrlKey) && !evento.altKey) {

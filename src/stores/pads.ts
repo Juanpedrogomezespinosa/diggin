@@ -57,7 +57,6 @@ import {
   type Captura,
 } from '@/lib/pads/resamplear';
 import { descargarArchivo } from '@/lib/proyecto/archivo';
-import { guardarTraspaso } from '@/lib/proyecto/almacen';
 import type { Proyecto } from '@/lib/proyecto/formato';
 import type { ConfiguracionSecuenciador } from '@/lib/secuenciador/formato';
 import {
@@ -68,6 +67,7 @@ import {
   type IdSonidoKit,
 } from '@/lib/secuenciador/kit';
 import { mostrarMensaje } from '@/stores/interfaz';
+import { traspasar } from '@/stores/traspasos';
 import {
   $solosMezcla,
   cambiarEfectoRanura,
@@ -1474,8 +1474,7 @@ export const mandarResampleo = async (destino: 'sampler' | 'editor'): Promise<vo
   pararTodo();
   try {
     await guardarAhora();
-    const id = await guardarTraspaso({ nombre: estado.nombre, archivo: resultado.wav });
-    window.location.href = `/${destino}?traspaso=${encodeURIComponent(id)}`;
+    await traspasar(destino, resultado.wav, estado.nombre);
   } catch {
     mostrarMensaje(`No se ha podido pasar el audio al ${destino}.`);
   }

@@ -39,6 +39,7 @@ import {
   zonaDe,
   seleccionarCorte,
 } from '@/stores/sampler';
+import { tecladoDe } from '@/stores/ventanas';
 
 type Regiones = ReturnType<typeof RegionsPlugin.create>;
 
@@ -858,6 +859,8 @@ export const FormaOnda = () => {
   // Atajos de teclado del sampler (no se activan mientras se escribe en un campo)
   useEffect(() => {
     const alPulsar = (evento: KeyboardEvent): void => {
+      // En el estudio, las teclas son de la ventana con teclado propio que esté delante
+      if (!tecladoDe('sampler')) return;
       const destino = evento.target;
       if (esCampoDeEscritura(destino)) return;
       const elegido = $corteSeleccionado.get();

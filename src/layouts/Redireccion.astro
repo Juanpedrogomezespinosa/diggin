@@ -1,0 +1,24 @@
+---
+// Las páginas sueltas de antes (/sampler, /editor, /pads, /secuenciador) ahora son
+// ventanas del estudio: llevan allí y abren la suya.
+type Props = { ventana: string };
+
+const { ventana } = Astro.props;
+const destino = `/estudio?ventana=${encodeURIComponent(ventana)}`;
+---
+
+<!doctype html>
+<html lang="es" class="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="refresh" content={`0;url=${destino}`} />
+    <link rel="canonical" href={destino} />
+    <title>Diggin'</title>
+    <script is:inline define:vars={{ destino }}>
+      window.location.replace(destino);
+    </script>
+  </head>
+  <body>
+    <a href={destino}>Ir al estudio</a>
+  </body>
+</html>

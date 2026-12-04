@@ -46,6 +46,7 @@ import {
   cuantizarPatron,
   posicionEnPatron,
 } from '@/stores/secuenciador';
+import { tecladoDe } from '@/stores/ventanas';
 
 const clasePequeno = `${claseBoton} !px-2 !py-1 !text-xs`;
 const claseSelect = 'rounded-md border border-borde-fuerte bg-fondo px-2 py-1 text-xs';
@@ -218,6 +219,8 @@ export const PianoRoll = () => {
   // Pantalla completa: P la abre y Esc la cierra (y no se desplaza la página de detrás)
   useEffect(() => {
     const alPulsar = (evento: globalThis.KeyboardEvent): void => {
+      // En el estudio, las teclas son de la ventana con teclado propio que esté delante
+      if (!tecladoDe(null)) return;
       if (esCampoDeTexto(evento.target)) return;
       const mando = evento.metaKey || evento.ctrlKey;
       // ⌘ (Ctrl en Windows) + RePág aleja y + AvPág acerca

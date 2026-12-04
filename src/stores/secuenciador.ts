@@ -1,6 +1,6 @@
 import { atom } from 'nanostores';
 import { obtenerContexto } from '@/lib/audio/motor';
-import { BANCOS, RECORTE_COMPLETO, nombrePad } from '@/lib/pads/formato';
+import { BANCOS, nombrePad } from '@/lib/pads/formato';
 import {
   BPM_SECUENCIADOR,
   DURACION_MINIMA,
@@ -45,7 +45,7 @@ import {
   rolDePad,
   type OpcionesHumanizar,
 } from '@/lib/secuenciador/herramientas';
-import { PREFIJO_KIT, SONIDOS_KIT, duracionKit } from '@/lib/secuenciador/kit';
+import { padsConKit } from '@/lib/secuenciador/kit';
 import { crearReloj } from '@/lib/secuenciador/reloj';
 import { clavePad } from '@/lib/pads/motorPads';
 import type { Proyecto } from '@/lib/proyecto/formato';
@@ -654,27 +654,7 @@ export const cambiarOctavaTeclado = (cambio: number): void =>
 export const cargarKit = (banco: number): void => {
   cambiarPads((pads) => ({
     ...pads,
-    bancos: pads.bancos.map((lista, b) =>
-      b !== banco
-        ? lista
-        : lista.map((pad, indice) => {
-            const sonido = SONIDOS_KIT[indice];
-            if (sonido === undefined) return pad;
-            return {
-              ...pad,
-              recorte: RECORTE_COMPLETO,
-              // Los charles se cortan entre sí, como en una caja de ritmos
-              grupo: sonido.id === 'charlesCerrado' || sonido.id === 'charlesAbierto' ? 8 : 0,
-              muestra: {
-                corte: '',
-                audio: `${PREFIJO_KIT}${sonido.id}`,
-                inicio: 0,
-                fin: duracionKit(sonido.id),
-                nombre: sonido.nombre,
-              },
-            };
-          }),
-    ),
+    bancos: pads.bancos.map((lista, b) => (b !== banco ? lista : padsConKit(lista))),
   }));
   mostrarMensaje(`Kit 808/909 en el banco ${BANCOS[banco] ?? ''}`);
 };

@@ -13,7 +13,6 @@ import {
   arrancarSampler,
   audioPrincipal,
   guardarDiggin,
-  nuevoProyecto,
   renombrarProyecto,
 } from '@/stores/sampler';
 
@@ -100,7 +99,7 @@ export const ZonaCarga = () => {
           )}
           <p className="truncate text-xs text-texto-suave">
             {audio.nombreOriginal} · {formatearTiempo(audio.duracionSegundos)} ·{' '}
-            {origen === null ? 'Audio sin prompt' : 'Desde un prompt del historial'}
+            {origen === null ? 'Audio sin prompt' : 'Con el prompt del proyecto'}
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -126,10 +125,10 @@ export const ZonaCarga = () => {
           <button
             type="button"
             className={claseBoton}
-            onClick={() => void nuevoProyecto()}
-            title="Este proyecto queda guardado en Mis proyectos"
+            onClick={() => entrada.current?.click()}
+            title="Otro audio para el sampler de este proyecto. Sus cortes se van; los pads que ya lo usan lo conservan"
           >
-            Nuevo proyecto
+            Cambiar audio
           </button>
         </div>
         {estado.tipo === 'error' && (
@@ -146,7 +145,7 @@ export const ZonaCarga = () => {
     <section aria-label="Cargar audio" className={clasePanel}>
       {origen !== null && (
         <div className="rounded-lg border border-borde bg-fondo/60 p-3 text-sm">
-          <p className="font-medium">Desde el historial: {proyecto?.nombre}</p>
+          <p className="font-medium">Prompt del proyecto</p>
           <details className="mt-1">
             <summary className="cursor-pointer text-xs text-texto-suave">Ver prompt</summary>
             <p className="mt-1 font-mono text-xs break-words whitespace-pre-wrap">
@@ -168,10 +167,12 @@ export const ZonaCarga = () => {
       >
         <p className="text-base font-medium">
           {origen === null
-            ? 'Arrastra aquí un audio o un proyecto .diggin'
+            ? 'Arrastra aquí un audio'
             : 'Arrastra aquí el audio que generó Gemini con este prompt'}
         </p>
-        <p className="text-xs text-texto-suave">MP3, WAV, M4A, OGG, FLAC o .diggin</p>
+        <p className="text-xs text-texto-suave">
+          MP3, WAV, M4A, OGG o FLAC (un .diggin abre ese proyecto)
+        </p>
         <button type="button" className={claseBoton} onClick={() => entrada.current?.click()}>
           Elegir archivo
         </button>
@@ -188,8 +189,8 @@ export const ZonaCarga = () => {
       </div>
       {origen === null && (
         <p className="text-xs text-texto-suave">
-          Si el audio viene de un prompt de Diggin', ábrelo desde el historial con "Abrir en el
-          sampler": así se corta solo por secciones.
+          Si el audio viene de un prompt de Diggin', cópialo antes en el creador de prompts (o usa
+          «Usar en este proyecto» en su historial): así se corta solo por secciones.
         </p>
       )}
       {selector}

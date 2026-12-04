@@ -19,7 +19,7 @@ import {
   type Patron,
 } from '@/lib/secuenciador/formato';
 import { $padElegido, $resampleo, agruparHistorial, bpmDe } from '@/stores/pads';
-import { abrirVentana } from '@/stores/ventanas';
+import { abrirVentana, tecladoDe } from '@/stores/ventanas';
 import { mostrarMensaje } from '@/stores/interfaz';
 import { $proyecto } from '@/stores/sampler';
 import {
@@ -225,6 +225,8 @@ export const Playlist = ({ escritorio = false }: { escritorio?: boolean }) => {
   useEffect(() => {
     if (escritorio) return;
     const alPulsar = (evento: globalThis.KeyboardEvent): void => {
+      // En el estudio, las teclas son de la ventana con teclado propio que esté delante
+      if (!tecladoDe(null)) return;
       if (esCampoDeTexto(evento.target)) return;
       if (evento.key === 'Escape' && completa) {
         evento.preventDefault();

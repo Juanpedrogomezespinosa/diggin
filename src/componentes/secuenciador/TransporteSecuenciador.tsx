@@ -24,6 +24,7 @@ import {
   cuantizarPatron,
   pulsarGrabar,
 } from '@/stores/secuenciador';
+import { tecladoDe } from '@/stores/ventanas';
 
 const claseActivo = '!border-acento !bg-acento/25';
 
@@ -50,6 +51,8 @@ export const TransporteSecuenciador = () => {
     arrancarSecuenciador();
     // Espacio: play / stop, como en FL Studio
     const alPulsar = (evento: KeyboardEvent): void => {
+      // En el estudio, las teclas son de la ventana con teclado propio que esté delante
+      if (!tecladoDe(null)) return;
       if (evento.code !== 'Space' || esCampoDeTexto(evento.target) || evento.repeat) return;
       evento.preventDefault();
       alternarPlay();

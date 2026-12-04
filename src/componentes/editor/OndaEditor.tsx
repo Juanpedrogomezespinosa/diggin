@@ -34,6 +34,7 @@ import {
   seleccionar,
   seleccionarTodo,
 } from '@/stores/editor';
+import { tecladoDe } from '@/stores/ventanas';
 
 const ALTO = 240;
 const ALTO_REGLA = 20;
@@ -451,6 +452,8 @@ export const OndaEditor = () => {
   // --- Teclado ---
   useEffect(() => {
     const alPulsarTecla = (evento: KeyboardEvent): void => {
+      // En el estudio, las teclas son de la ventana con teclado propio que esté delante
+      if (!tecladoDe('editor')) return;
       if ($sonido.get() === null || esCampoDeTexto(evento.target)) return;
       const comando = evento.metaKey || evento.ctrlKey;
       const tecla = evento.key.toLowerCase();

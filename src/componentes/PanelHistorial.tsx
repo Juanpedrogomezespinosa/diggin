@@ -7,6 +7,7 @@ import { formatearTiempo } from '@/lib/duracion';
 import { resumenFiltros } from '@/lib/resumen';
 import { $filtros } from '@/stores/generador';
 import { $historial, actualizarNota, marcarFunciono, vaciarHistorial } from '@/stores/persistencia';
+import { usarEntradaEnProyecto } from '@/stores/promptsProyecto';
 import type { EntradaHistorial } from '@/tipos/filtros';
 
 const formatoFecha = new Intl.DateTimeFormat('es-ES', { dateStyle: 'short', timeStyle: 'short' });
@@ -67,9 +68,14 @@ const Entrada = ({ entrada }: PropsEntrada) => {
           >
             Restaurar filtros
           </button>
-          <a href={`/sampler?historial=${encodeURIComponent(entrada.id)}`} className={claseBoton}>
-            Abrir en el sampler
-          </a>
+          <button
+            type="button"
+            className={claseBoton}
+            onClick={() => usarEntradaEnProyecto(entrada.id)}
+            title="El prompt queda guardado en el proyecto y el sampler corta por secciones el audio que cargues"
+          >
+            Usar en este proyecto
+          </button>
           <BotonCopiar texto={entrada.prompt} etiqueta="prompt del historial" />
         </div>
       </div>
