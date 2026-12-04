@@ -1,14 +1,21 @@
 import { BANCOS, PADS_POR_BANCO } from '@/lib/pads/formato';
 
-// Secuenciador de pasos (/secuenciador), mezcla de FL Studio y Maschine: cada banco de
-// pads es un grupo con sus patrones; el patrón activo de cada grupo suena a la vez que
-// los de los demás. Cada patrón tiene una fila de pasos por pad.
+// Secuenciador (/secuenciador), mezcla de FL Studio y Maschine: cada banco de pads es un
+// grupo con sus patrones; el patrón activo de cada grupo suena a la vez que los de los
+// demás. Un patrón es una lista de notas: el Channel Rack y el piano roll son dos vistas
+// de la misma lista. Una nota puede caer fuera de la rejilla y durar lo que quiera.
 
 /** Pasos que puede tener un patrón (en semicorcheas). */
 export const LARGOS_PATRON = [16, 32, 64] as const;
 export type LargoPatron = (typeof LARGOS_PATRON)[number];
-/** Se guardan siempre 64 pasos: acortar un patrón no borra lo que queda fuera. */
+/** Lo más largo que puede ser un patrón, en pasos. Acortarlo no borra las notas de fuera. */
 export const PASOS_MAXIMOS = 64;
+/** Notas como mucho en un patrón. */
+export const NOTAS_MAXIMAS = 4096;
+/** Tono de una nota respecto al del pad, en semitonos. */
+export const TONO_NOTA = { minimo: -24, maximo: 24 } as const;
+/** Lo más corta que puede ser una nota, en pasos. */
+export const DURACION_MINIMA = 0.05;
 export const PASOS_POR_PULSO = 4;
 
 export const VELOCIDAD_POR_DEFECTO = 100;
@@ -57,16 +64,27 @@ export const cuantizarPosicion = (
   return { paso, desplazamiento };
 };
 
+export type Nota = {
+  id: string;
+  /** Pad del grupo (0 a 15). */
+  fila: number;
+  /** Dónde empieza, en pasos (semicorcheas) con decimales: puede caer fuera de la rejilla. */
+  inicio: number;
+  /** Cuánto dura, en pasos. En "Una vez" el pad suena entero igualmente. */
+  duracion: number;
+  /** Semitonos sobre el tono del pad (piano roll y modo teclado). */
+  tono: number;
+  /** 1 a 127. */
+  velocidad: number;
+};
+
 export type Patron = {
   id: string;
   nombre: string;
   /** Grupo (banco de pads) al que pertenece. */
   banco: number;
   largo: LargoPatron;
-  /** 16 filas (una por pad) de 64 pasos: velocidad de 1 a 127, 0 = sin nota. */
-  pasos: number[][];
-  /** Mismo tamaño que `pasos`: desplazamiento de cada nota dentro de su paso (-0,5 a 0,5). */
-  desplazamientos: number[][];
+  notas: Nota[];
 };
 
 export type ConfiguracionSecuenciador = {
@@ -82,22 +100,53 @@ export type ConfiguracionSecuenciador = {
   cuantizacion: Cuantizacion;
 };
 
-export const crearFilas = (): number[][] =>
-  Array.from({ length: PADS_POR_BANCO }, () => Array.from({ length: PASOS_MAXIMOS }, () => 0));
-
-export const crearIdPatron = (): string =>
+export const crearId = (): string =>
   typeof crypto !== 'undefined' && 'randomUUID' in crypto
     ? crypto.randomUUID()
-    : `patron-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    : `id-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+
+export const crearIdPatron = crearId;
 
 export const crearPatron = (banco: number, nombre: string): Patron => ({
-  id: crearIdPatron(),
+  id: crearId(),
   nombre,
   banco,
   largo: 16,
-  pasos: crearFilas(),
-  desplazamientos: crearFilas(),
+  notas: [],
 });
+
+export const crearNota = (datos: Omit<Nota, 'id'>): Nota => ({ id: crearId(), ...datos });
+
+/** Paso de la rejilla al que pertenece una nota (el más cercano), dentro del patrón. */
+export const pasoDeNota = (nota: Nota, largo: number): number =>
+  ((Math.round(nota.inicio) % largo) + largo) % largo;
+
+/** Notas de una casilla del Channel Rack: las del pad que caen más cerca de ese paso. */
+export const notasEnCasilla = (patron: Patron, fila: number, paso: number): Nota[] =>
+  patron.notas.filter(
+    (nota) =>
+      nota.fila === fila &&
+      nota.inicio < patron.largo + 0.5 &&
+      pasoDeNota(nota, patron.largo) === paso,
+  );
+
+/** Índice de las notas de un patrón por paso de la rejilla, para el reloj (en caché). */
+const indices = new WeakMap<Nota[], { largo: number; porPaso: Map<number, Nota[]> }>();
+export const notasPorPaso = (patron: Patron): Map<number, Nota[]> => {
+  const guardado = indices.get(patron.notas);
+  if (guardado !== undefined && guardado.largo === patron.largo) return guardado.porPaso;
+  const porPaso = new Map<number, Nota[]>();
+  for (const nota of patron.notas) {
+    // Las notas que quedan fuera del largo (al acortar el patrón) no suenan
+    if (nota.inicio >= patron.largo + 0.5) continue;
+    const paso = pasoDeNota(nota, patron.largo);
+    const lista = porPaso.get(paso);
+    if (lista === undefined) porPaso.set(paso, [nota]);
+    else lista.push(nota);
+  }
+  indices.set(patron.notas, { largo: patron.largo, porPaso });
+  return porPaso;
+};
 
 export const crearConfiguracionSecuenciador = (): ConfiguracionSecuenciador => ({
   bpm: null,

@@ -2,6 +2,7 @@ import { useStore } from '@nanostores/react';
 import { useState } from 'react';
 import { RecortePad } from '@/componentes/pads/RecortePad';
 import { esAudioKit } from '@/lib/secuenciador/kit';
+import { nombreNota } from '@/lib/pads/midi';
 import { Deslizador } from '@/componentes/ui/controles';
 import { claseBoton, clasePanel } from '@/componentes/ui/clases';
 import {
@@ -238,7 +239,25 @@ export const EditorPad = () => {
         />
       </div>
 
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+        <label className="space-y-1 text-sm">
+          <span className="text-texto-suave">Nota raíz</span>
+          <select
+            className={claseSelect}
+            value={pad.notaRaiz}
+            onChange={(evento) => cambiar({ notaRaiz: Number(evento.target.value) })}
+            title="La nota en la que suena el sample tal cual. El piano roll y el modo teclado nombran las notas a partir de ella"
+          >
+            {Array.from(
+              { length: LIMITES_PAD.notaRaiz.maximo - LIMITES_PAD.notaRaiz.minimo + 1 },
+              (_, i) => LIMITES_PAD.notaRaiz.maximo - i,
+            ).map((nota) => (
+              <option key={nota} value={nota}>
+                {nombreNota(nota)}
+              </option>
+            ))}
+          </select>
+        </label>
         <label className="space-y-1 text-sm">
           <span className="text-texto-suave">Modo</span>
           <select

@@ -85,6 +85,9 @@ export const interpretarMidi = (datos: ArrayLike<number>): MensajeMidi => {
 };
 
 const NOMBRES_NOTA = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+/** Si la nota es una tecla negra del piano. */
+export const esTeclaNegra = (nota: number): boolean =>
+  [1, 3, 6, 8, 10].includes(((nota % 12) + 12) % 12);
 /** "C1" para la 36, como en Ableton y en el editor de Akai. */
 export const nombreNota = (nota: number): string =>
   `${NOMBRES_NOTA[nota % 12] ?? '?'}${Math.floor(nota / 12) - 2}`;
@@ -185,6 +188,7 @@ export const ACCIONES = [
   'metronomo',
   'precuenta',
   'modoPasos',
+  'modoTeclado',
 ] as const;
 export type Accion = (typeof ACCIONES)[number];
 export const ETIQUETAS_ACCION: Record<Accion, string> = {
@@ -194,6 +198,7 @@ export const ETIQUETAS_ACCION: Record<Accion, string> = {
   metronomo: 'Secuenciador: metrónomo',
   precuenta: 'Secuenciador: precuenta',
   modoPasos: 'Secuenciador: modo pasos',
+  modoTeclado: 'Secuenciador: modo teclado',
 };
 
 export const ACCIONES_TRANSPORTE = ['play', 'stop', 'grabar'] as const;

@@ -7,8 +7,9 @@ import { clavePad } from '@/lib/pads/motorPads';
 import {
   LARGOS_PATRON,
   PASOS_POR_PULSO,
-  VELOCIDAD_POR_DEFECTO,
+  pasoDeNota,
   patronActivo,
+  type Nota,
 } from '@/lib/secuenciador/formato';
 import {
   $bancoVisible,
@@ -27,13 +28,13 @@ import {
   alternarSilencio,
   borrarPatron,
   cambiarLargo,
-  cambiarVelocidad,
+  cambiarVelocidadCasilla,
   cargarKit,
   clonarPatron,
   elegirPatron,
   nuevoPatron,
   pasoSonando,
-  ponerPaso,
+  ponerCasilla,
   vaciarPatron,
 } from '@/stores/secuenciador';
 
@@ -100,7 +101,19 @@ export const RackCanales = () => {
   const filaElegida = elegido.banco === banco ? elegido.indice : null;
 
   const pintar = (fila: number, paso: number, modo: 'poner' | 'quitar'): void =>
-    ponerPaso(banco, fila, paso, modo === 'poner' ? VELOCIDAD_POR_DEFECTO : 0);
+    ponerCasilla(banco, fila, paso, modo === 'poner');
+
+  /** Notas de cada casilla de la fila, para no buscarlas una a una. */
+  const casillasDe = (fila: number): Map<number, Nota[]> => {
+    const porPaso = new Map<number, Nota[]>();
+    if (patron === undefined) return porPaso;
+    for (const nota of patron.notas) {
+      if (nota.fila !== fila || nota.inicio >= largo + 0.5) continue;
+      const paso = pasoDeNota(nota, largo);
+      porPaso.set(paso, [...(porPaso.get(paso) ?? []), nota]);
+    }
+    return porPaso;
+  };
 
   const alPulsarPaso = (
     evento: EventoPuntero<HTMLButtonElement>,
@@ -127,10 +140,11 @@ export const RackCanales = () => {
     if (filaElegida === null || (evento.buttons & 1) === 0) return;
     const caja = evento.currentTarget.getBoundingClientRect();
     const altura = 1 - (evento.clientY - caja.top) / caja.height;
-    cambiarVelocidad(banco, filaElegida, paso, Math.round(Math.min(1, altura) * 127));
+    cambiarVelocidadCasilla(banco, filaElegida, paso, Math.round(Math.min(1, altura) * 127));
   };
 
   const pasos = Array.from({ length: largo }, (_, paso) => paso);
+  const casillasElegida = filaElegida === null ? null : casillasDe(filaElegida);
   const fondoPaso = (paso: number): string =>
     Math.floor(paso / PASOS_POR_PULSO) % 2 === 0 ? 'bg-superficie' : 'bg-superficie-alta';
 
@@ -261,6 +275,7 @@ export const RackCanales = () => {
             const esElegido = filaElegida === fila;
             const suena = sonandoPads.has(clavePad(banco, fila));
             const lugar = { banco, indice: fila };
+            const casillas = casillasDe(fila);
             return (
               <div key={fila} className="flex items-center gap-1">
                 <button
@@ -315,11 +330,13 @@ export const RackCanales = () => {
                 </button>
                 <div className={`flex gap-0.5 ${silenciado ? 'opacity-40' : ''}`}>
                   {pasos.map((paso) => {
-                    const velocidad = patron?.pasos[fila]?.[paso] ?? 0;
-                    const activo = velocidad > 0;
-                    const desplazamiento = activo
-                      ? (patron?.desplazamientos[fila]?.[paso] ?? 0)
-                      : 0;
+                    const notas = casillas.get(paso) ?? [];
+                    const primera = notas[0];
+                    const velocidad = primera?.velocidad ?? 0;
+                    const activo = primera !== undefined;
+                    const desplazamiento = activo ? primera.inicio - Math.round(primera.inicio) : 0;
+                    // Notas largas o con otro tono: se marcan para saber que vienen del piano roll
+                    const especial = notas.some((nota) => nota.tono !== 0 || nota.duracion > 1.01);
                     return (
                       <button
                         key={paso}
@@ -340,6 +357,12 @@ export const RackCanales = () => {
                             style={{ height: `${Math.max(25, (velocidad / 127) * 100)}%` }}
                           />
                         )}
+                        {especial && (
+                          <span
+                            className="absolute top-0 right-0 h-1.5 w-1.5 rounded-bl-sm bg-texto"
+                            title="Nota con otro tono o más larga: edítala en el piano roll"
+                          />
+                        )}
                         {activo && Math.abs(desplazamiento) >= 0.02 && (
                           <span
                             className="absolute inset-y-0 w-0.5 bg-texto"
@@ -355,14 +378,14 @@ export const RackCanales = () => {
             );
           })}
 
-          {filaElegida !== null && patron !== undefined && (
+          {filaElegida !== null && patron !== undefined && casillasElegida !== null && (
             <div className="flex items-end gap-1 pt-2">
               <span className="w-[16.25rem] shrink-0 pr-2 text-right text-xs text-texto-suave">
                 Velocidad de {nombrePad(banco, filaElegida)}
               </span>
               <div className="flex gap-0.5">
                 {pasos.map((paso) => {
-                  const velocidad = patron.pasos[filaElegida]?.[paso] ?? 0;
+                  const velocidad = casillasElegida.get(paso)?.[0]?.velocidad ?? 0;
                   return (
                     <div
                       key={paso}

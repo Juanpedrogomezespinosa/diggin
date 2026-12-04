@@ -99,6 +99,8 @@ export type Pad = {
   /** null = hereda la del banco (o la global). */
   adsr: Adsr | null;
   bus: Bus;
+  /** Nota MIDI que suena con el tono original (60 = C3): da nombre a las notas del piano roll. */
+  notaRaiz: number;
 };
 
 export const LIMITES_PAD = {
@@ -108,6 +110,7 @@ export const LIMITES_PAD = {
   afinacion: { minimo: -100, maximo: 100 },
   frecuencia: { minimo: 20, maximo: 20000 },
   resonancia: { minimo: 0.1, maximo: 20 },
+  notaRaiz: { minimo: 24, maximo: 96 },
 } as const;
 
 export const crearPad = (): Pad => ({
@@ -125,6 +128,7 @@ export const crearPad = (): Pad => ({
   resonancia: 0.7,
   adsr: null,
   bus: 'ninguno',
+  notaRaiz: 60,
 });
 
 /**

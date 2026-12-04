@@ -27,7 +27,10 @@ export type Disparo = {
 };
 
 type Voz = {
+  id: number;
   clave: string;
+  /** Tono con que suena: las del mismo pad con otro tono no se cortan (acordes). */
+  semitonos: number;
   grupo: number;
   fuente: AudioBufferSourceNode;
   envolvente: GainNode;
@@ -66,7 +69,10 @@ export type MotorPads = {
   /** Sonido de cada pad, por su clave. */
   ponerSonido: (clave: string, buffer: AudioBuffer | null) => void;
   tieneSonido: (clave: string) => boolean;
-  disparar: (disparo: Disparo) => void;
+  /** Devuelve el id de la voz, para soltarla sola, o -1 si no ha sonado. */
+  disparar: (disparo: Disparo) => number;
+  /** Suelta una voz concreta (fin de una nota larga o de una tecla en modo teclado). */
+  soltarVoz: (id: number, cuando?: number) => void;
   /** El pad se ha soltado: las voces que esperaban (mantener o bucle) se apagan. */
   soltar: (banco: number, indice: number, cuando?: number) => void;
   /** true si el pad tiene alguna voz sonando que no se esté apagando. */
@@ -122,16 +128,22 @@ export const crearMotorPads = async (
     avisar();
   };
 
-  const disparar = ({ banco, indice, velocidad, cuando, variacion }: Disparo): void => {
+  let contadorVoces = 0;
+
+  const disparar = ({ banco, indice, velocidad, cuando, variacion }: Disparo): number => {
     const pad = configuracion?.bancos[banco]?.[indice];
     const clave = clavePad(banco, indice);
     const original = sonidos.get(clave);
-    if (configuracion === null || pad === undefined || original === undefined) return;
+    if (configuracion === null || pad === undefined || original === undefined) return -1;
     const t = Math.max(contexto.currentTime, cuando ?? contexto.currentTime);
+    const semitonosVoz = variacion?.semitonos ?? 0;
 
-    // El mismo pad se corta a sí mismo, y los de su grupo se cortan entre sí
+    // El mismo pad con el mismo tono se corta a sí mismo, y los de su grupo se cortan entre sí
     for (const voz of voces) {
-      if (voz.clave === clave || (pad.grupo > 0 && voz.grupo === pad.grupo))
+      if (
+        (voz.clave === clave && voz.semitonos === semitonosVoz) ||
+        (pad.grupo > 0 && voz.grupo === pad.grupo && voz.clave !== clave)
+      )
         apagar(voz, t, CORTE_RAPIDO);
     }
     // Límite de voces
@@ -212,8 +224,11 @@ export const crearMotorPads = async (
       fuente.stop(fin + 0.01);
     }
 
+    contadorVoces += 1;
     const voz: Voz = {
+      id: contadorVoces,
       clave,
+      semitonos: semitonosVoz,
       grupo: pad.grupo,
       fuente,
       envolvente,
@@ -226,6 +241,7 @@ export const crearMotorPads = async (
     fuente.onended = () => quitar(voz);
     voces.push(voz);
     avisar();
+    return voz.id;
   };
 
   return {
@@ -241,6 +257,11 @@ export const crearMotorPads = async (
     },
     tieneSonido: (clave) => sonidos.has(clave),
     disparar,
+    soltarVoz: (id, cuando) => {
+      const voz = voces.find((candidata) => candidata.id === id);
+      if (voz === undefined || !voz.sostenida || voz.apagandose) return;
+      apagar(voz, Math.max(contexto.currentTime, cuando ?? contexto.currentTime), voz.liberacion);
+    },
     soltar: (banco, indice, cuando) => {
       const clave = clavePad(banco, indice);
       const t = Math.max(contexto.currentTime, cuando ?? contexto.currentTime);

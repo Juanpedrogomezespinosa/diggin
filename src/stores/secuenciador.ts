@@ -3,19 +3,25 @@ import { obtenerContexto } from '@/lib/audio/motor';
 import { BANCOS, RECORTE_COMPLETO, nombrePad } from '@/lib/pads/formato';
 import {
   BPM_SECUENCIADOR,
+  DURACION_MINIMA,
+  NOTAS_MAXIMAS,
   PASOS_MAXIMOS,
   PASOS_POR_PULSO,
   SWING_SECUENCIADOR,
+  TONO_NOTA,
   VELOCIDAD_POR_DEFECTO,
-  crearFilas,
-  crearIdPatron,
+  crearId,
+  crearNota,
   crearPatron,
   cuantizarPosicion,
+  notasEnCasilla,
+  notasPorPaso,
   patronActivo,
   siguienteNombrePatron,
   type ConfiguracionSecuenciador,
   type Cuantizacion,
   type LargoPatron,
+  type Nota,
   type Patron,
 } from '@/lib/secuenciador/formato';
 import { PREFIJO_KIT, SONIDOS_KIT, duracionKit } from '@/lib/secuenciador/kit';
@@ -30,19 +36,22 @@ import {
   bpmDe,
   dispararProgramado,
   escucharGolpes,
+  escucharSueltas,
   escucharTransporte,
   interceptarPads,
+  pulsarPad,
   registrarBotones,
   registrarProgramador,
+  soltarPad,
   transportePlay,
   transporteStop,
   type Lugar,
 } from '@/stores/pads';
 import { $proyecto, cambiarPads, cambiarSecuenciador } from '@/stores/sampler';
 
-// Estado de /secuenciador. Los patrones se guardan en el proyecto (`proyecto.secuenciador`);
-// aquí está el transporte, la grabación y el modo pasos. Suena por el motor de los pads,
-// así que lleva sus efectos, envolventes y grupos de corte.
+// Estado de /secuenciador. Los patrones (listas de notas) se guardan en el proyecto
+// (`proyecto.secuenciador`); aquí están el transporte, la grabación, el modo pasos y el
+// modo teclado. Suena por el motor de los pads, con sus efectos, envolventes y grupos.
 
 export const $sonando = atom(false);
 export const $grabando = atom(false);
@@ -51,6 +60,13 @@ export const $metronomo = atom(false);
 export const $modoPasos = atom(false);
 /** Página de 16 pasos que editan los pads en modo pasos (en patrones de 32 o 64). */
 export const $paginaPasos = atom(0);
+/**
+ * Modo teclado (como el Keyboard Mode de Maschine): los 16 pads tocan el pad elegido en
+ * 16 semitonos, del pad 1 (tono original + octava) al 16.
+ */
+export const $modoTeclado = atom(false);
+export const $octavaTeclado = atom(0);
+export const OCTAVAS_TECLADO = { minimo: -2, maximo: 1 } as const;
 /** Un compás de metrónomo antes de empezar a grabar con el transporte parado. */
 export const $precuenta = atom(true);
 
@@ -58,9 +74,15 @@ const reloj = crearReloj(90, 0.5);
 
 const configuracion = (): ConfiguracionSecuenciador | null => $proyecto.get()?.secuenciador ?? null;
 
+/** Posición que suena ahora en pasos (con decimales, desde el Play), o null si está parado. */
+export const posicionSonando = (): number | null =>
+  reloj.estaActivo() ? Math.max(0, reloj.posicion(ahoraAudio())) : null;
+
 /** Paso que está sonando ahora (contando desde el Play), o null si está parado. */
-export const pasoSonando = (): number | null =>
-  reloj.estaActivo() ? Math.max(0, Math.floor(reloj.posicion(ahoraAudio()))) : null;
+export const pasoSonando = (): number | null => {
+  const posicion = posicionSonando();
+  return posicion === null ? null : Math.floor(posicion);
+};
 
 // --- Patrones ---
 
@@ -70,6 +92,13 @@ const cambiarPatron = (id: string, cambio: (patron: Patron) => Patron): void =>
     patrones: actual.patrones.map((patron) => (patron.id === id ? cambio(patron) : patron)),
   }));
 
+const activarNuevo = (banco: number, nuevo: Patron): void =>
+  cambiarSecuenciador((config) => ({
+    ...config,
+    patrones: [...config.patrones, nuevo],
+    activos: config.activos.map((id, b) => (b === banco ? nuevo.id : id)),
+  }));
+
 /** Patrón activo del grupo; si no tiene, crea uno. */
 export const asegurarPatron = (banco: number): Patron | null => {
   const actual = configuracion();
@@ -77,23 +106,14 @@ export const asegurarPatron = (banco: number): Patron | null => {
   const existente = patronActivo(actual, banco);
   if (existente !== undefined) return existente;
   const nuevo = crearPatron(banco, siguienteNombrePatron(actual, banco));
-  cambiarSecuenciador((config) => ({
-    ...config,
-    patrones: [...config.patrones, nuevo],
-    activos: config.activos.map((id, b) => (b === banco ? nuevo.id : id)),
-  }));
+  activarNuevo(banco, nuevo);
   return nuevo;
 };
 
 export const nuevoPatron = (banco: number): void => {
   const actual = configuracion();
-  if (actual === null) return;
-  const nuevo = crearPatron(banco, siguienteNombrePatron(actual, banco));
-  cambiarSecuenciador((config) => ({
-    ...config,
-    patrones: [...config.patrones, nuevo],
-    activos: config.activos.map((id, b) => (b === banco ? nuevo.id : id)),
-  }));
+  if (actual !== null)
+    activarNuevo(banco, crearPatron(banco, siguienteNombrePatron(actual, banco)));
 };
 
 export const clonarPatron = (banco: number): void => {
@@ -102,24 +122,18 @@ export const clonarPatron = (banco: number): void => {
   if (actual === null || origen === undefined) return;
   const copia: Patron = {
     ...origen,
-    id: crearIdPatron(),
+    id: crearId(),
     nombre: siguienteNombrePatron(actual, banco),
-    pasos: origen.pasos.map((fila) => [...fila]),
-    desplazamientos: origen.desplazamientos.map((fila) => [...fila]),
+    notas: origen.notas.map((nota) => ({ ...nota, id: crearId() })),
   };
-  cambiarSecuenciador((config) => ({
-    ...config,
-    patrones: [...config.patrones, copia],
-    activos: config.activos.map((id, b) => (b === banco ? copia.id : id)),
-  }));
+  activarNuevo(banco, copia);
   mostrarMensaje(`${origen.nombre} clonado en ${copia.nombre}`);
 };
 
 export const vaciarPatron = (banco: number): void => {
   const actual = configuracion();
   const patron = actual === null ? undefined : patronActivo(actual, banco);
-  if (patron !== undefined)
-    cambiarPatron(patron.id, (p) => ({ ...p, pasos: crearFilas(), desplazamientos: crearFilas() }));
+  if (patron !== undefined) cambiarPatron(patron.id, (p) => ({ ...p, notas: [] }));
 };
 
 export const borrarPatron = (banco: number): void => {
@@ -148,77 +162,84 @@ export const cambiarLargo = (banco: number, largo: LargoPatron): void => {
   if ($paginaPasos.get() * 16 >= largo) $paginaPasos.set(0);
 };
 
-const cambiarCelda = (filas: number[][], fila: number, paso: number, valor: number): number[][] =>
-  filas.map((pasos, f) =>
-    f !== fila ? pasos : pasos.map((actual, i) => (i === paso ? valor : actual)),
+// --- Notas ---
+
+const limitarNota = (nota: Nota): Nota => ({
+  ...nota,
+  inicio: Math.min(PASOS_MAXIMOS - DURACION_MINIMA, Math.max(-0.5, nota.inicio)),
+  duracion: Math.min(PASOS_MAXIMOS, Math.max(DURACION_MINIMA, nota.duracion)),
+  tono: Math.round(Math.min(TONO_NOTA.maximo, Math.max(TONO_NOTA.minimo, nota.tono))),
+  velocidad: Math.round(Math.min(127, Math.max(1, nota.velocidad))),
+});
+
+const cambiarNotas = (banco: number, cambio: (notas: Nota[]) => Nota[]): void => {
+  const patron = asegurarPatron(banco);
+  if (patron === null) return;
+  cambiarPatron(patron.id, (p) => ({ ...p, notas: cambio(p.notas).slice(0, NOTAS_MAXIMAS) }));
+};
+
+/** Añade una nota al patrón activo del grupo y devuelve su id. */
+export const anadirNota = (banco: number, datos: Omit<Nota, 'id'>): string => {
+  const nota = limitarNota(crearNota(datos));
+  cambiarNotas(banco, (notas) => [...notas, nota]);
+  return nota.id;
+};
+
+export const cambiarNota = (banco: number, id: string, cambio: Partial<Omit<Nota, 'id'>>): void =>
+  cambiarNotas(banco, (notas) =>
+    notas.map((nota) => (nota.id === id ? limitarNota({ ...nota, ...cambio }) : nota)),
   );
 
-/**
- * Pone una nota en un paso con su velocidad (0 = quitar) y su desplazamiento dentro del
- * paso. Al poner o quitar a mano, el desplazamiento vuelve a 0.
- */
-export const ponerPaso = (
+/** Cambia varias notas de una vez (mover o alargar una selección): un solo paso de deshacer. */
+export const cambiarVariasNotas = (
   banco: number,
-  fila: number,
-  paso: number,
-  velocidad: number,
-  desplazamiento = 0,
-): void => {
-  const patron = asegurarPatron(banco);
-  if (patron === null || paso < 0 || paso >= PASOS_MAXIMOS) return;
-  const valor = Math.round(Math.min(127, Math.max(0, velocidad)));
-  cambiarPatron(patron.id, (p) => ({
-    ...p,
-    pasos: cambiarCelda(p.pasos, fila, paso, valor),
-    desplazamientos: cambiarCelda(p.desplazamientos, fila, paso, valor > 0 ? desplazamiento : 0),
-  }));
-};
-
-/** Cambia solo la velocidad de una nota que ya está, sin moverla. */
-export const cambiarVelocidad = (
-  banco: number,
-  fila: number,
-  paso: number,
-  velocidad: number,
-): void => {
-  const patron = asegurarPatron(banco);
-  if (patron === null || (patron.pasos[fila]?.[paso] ?? 0) <= 0) return;
-  const valor = Math.round(Math.min(127, Math.max(1, velocidad)));
-  cambiarPatron(patron.id, (p) => ({ ...p, pasos: cambiarCelda(p.pasos, fila, paso, valor) }));
-};
-
-// --- Cuantización ---
-
-export const cambiarCuantizacion = (cambio: Partial<Cuantizacion>): void =>
-  cambiarSecuenciador((config) => ({
-    ...config,
-    cuantizacion: { ...config.cuantizacion, ...cambio },
-  }));
-
-/** Aplica la cuantización a las notas del patrón activo del grupo (se puede deshacer). */
-export const cuantizarPatron = (banco: number): void => {
-  const config = configuracion();
-  const patron = config === null ? undefined : patronActivo(config, banco);
-  if (config === null || patron === undefined) return;
-  const pasos = crearFilas();
-  const desplazamientos = crearFilas();
-  patron.pasos.forEach((fila, f) =>
-    fila.forEach((velocidad, paso) => {
-      if (velocidad <= 0 || paso >= patron.largo) return;
-      const posicion = paso + (patron.desplazamientos[f]?.[paso] ?? 0);
-      const destino = cuantizarPosicion(posicion, config.cuantizacion);
-      const nuevo = ((destino.paso % patron.largo) + patron.largo) % patron.largo;
-      const filaPasos = pasos[f];
-      const filaDesplazamientos = desplazamientos[f];
-      if (filaPasos === undefined || filaDesplazamientos === undefined) return;
-      // Si dos notas caen en el mismo paso, se queda la más fuerte
-      if ((filaPasos[nuevo] ?? 0) >= velocidad) return;
-      filaPasos[nuevo] = velocidad;
-      filaDesplazamientos[nuevo] = destino.desplazamiento;
+  cambios: ReadonlyMap<string, Partial<Omit<Nota, 'id'>>>,
+): void =>
+  cambiarNotas(banco, (notas) =>
+    notas.map((nota) => {
+      const cambio = cambios.get(nota.id);
+      return cambio === undefined ? nota : limitarNota({ ...nota, ...cambio });
     }),
   );
-  cambiarPatron(patron.id, (p) => ({ ...p, pasos, desplazamientos }));
-  mostrarMensaje(`${patron.nombre} cuantizado`);
+
+export const borrarNotas = (banco: number, ids: ReadonlySet<string>): void =>
+  cambiarNotas(banco, (notas) => notas.filter((nota) => !ids.has(nota.id)));
+
+// --- Casillas del Channel Rack ---
+
+/** Pone (nota de un paso, tono original) o quita las notas de una casilla. */
+export const ponerCasilla = (banco: number, fila: number, paso: number, poner: boolean): void => {
+  const patron = asegurarPatron(banco);
+  if (patron === null || paso < 0 || paso >= PASOS_MAXIMOS) return;
+  const enCasilla = notasEnCasilla(patron, fila, paso);
+  if (poner && enCasilla.length > 0) return;
+  if (!poner && enCasilla.length === 0) return;
+  if (poner)
+    anadirNota(banco, {
+      fila,
+      inicio: paso,
+      duracion: 1,
+      tono: 0,
+      velocidad: VELOCIDAD_POR_DEFECTO,
+    });
+  else borrarNotas(banco, new Set(enCasilla.map((nota) => nota.id)));
+};
+
+/** Cambia la velocidad de las notas de una casilla, sin moverlas. */
+export const cambiarVelocidadCasilla = (
+  banco: number,
+  fila: number,
+  paso: number,
+  velocidad: number,
+): void => {
+  const patron = asegurarPatron(banco);
+  if (patron === null) return;
+  const ids = new Set(notasEnCasilla(patron, fila, paso).map((nota) => nota.id));
+  if (ids.size === 0) return;
+  const valor = Math.round(Math.min(127, Math.max(1, velocidad)));
+  cambiarNotas(banco, (notas) =>
+    notas.map((nota) => (ids.has(nota.id) ? { ...nota, velocidad: valor } : nota)),
+  );
 };
 
 export const alternarSilencio = (banco: number, fila: number): void =>
@@ -251,6 +272,41 @@ export const cambiarSwing = (swing: number): void =>
 const alCambiarProyecto = (proyecto: Proyecto | null): void => {
   if (proyecto === null) return;
   reloj.ajustar(bpmDe(proyecto), proyecto.secuenciador.swing);
+};
+
+// --- Cuantización ---
+
+export const cambiarCuantizacion = (cambio: Partial<Cuantizacion>): void =>
+  cambiarSecuenciador((config) => ({
+    ...config,
+    cuantizacion: { ...config.cuantizacion, ...cambio },
+  }));
+
+/**
+ * Aplica la cuantización a las notas del patrón activo del grupo (o solo a las de `ids`).
+ * Si dos notas del mismo pad y tono caen en el mismo sitio, se queda la más fuerte.
+ */
+export const cuantizarPatron = (banco: number, ids?: ReadonlySet<string>): void => {
+  const config = configuracion();
+  const patron = config === null ? undefined : patronActivo(config, banco);
+  if (config === null || patron === undefined) return;
+  const ocupadas = new Map<string, Nota>();
+  const resultado: Nota[] = [];
+  for (const nota of patron.notas) {
+    if (ids !== undefined && !ids.has(nota.id)) {
+      resultado.push(nota);
+      continue;
+    }
+    const { paso, desplazamiento } = cuantizarPosicion(nota.inicio, config.cuantizacion);
+    const movida = { ...nota, inicio: paso + desplazamiento };
+    const clave = `${movida.fila}|${movida.tono}|${movida.inicio.toFixed(3)}`;
+    const anterior = ocupadas.get(clave);
+    if (anterior !== undefined && anterior.velocidad >= movida.velocidad) continue;
+    ocupadas.set(clave, movida);
+  }
+  resultado.push(...ocupadas.values());
+  cambiarPatron(patron.id, (p) => ({ ...p, notas: resultado }));
+  mostrarMensaje(`${patron.nombre} cuantizado`);
 };
 
 // --- Transporte ---
@@ -293,6 +349,19 @@ export const pulsarGrabar = (): void => {
   $grabando.set(!$grabando.get());
 };
 
+const clic = (momento: number, fuerte: boolean): void => {
+  const contexto = obtenerContexto();
+  const oscilador = contexto.createOscillator();
+  const ganancia = contexto.createGain();
+  oscilador.frequency.value = fuerte ? 1600 : 1000;
+  ganancia.gain.setValueAtTime(0.25, momento);
+  ganancia.gain.exponentialRampToValueAtTime(0.0001, momento + 0.05);
+  // Directo a los altavoces: el metrónomo no se resamplea
+  oscilador.connect(ganancia).connect(contexto.destination);
+  oscilador.start(momento);
+  oscilador.stop(momento + 0.06);
+};
+
 const alTransporte = (sonando: boolean, momento: number): void => {
   const proyecto = $proyecto.get();
   if (sonando) {
@@ -308,59 +377,56 @@ const alTransporte = (sonando: boolean, momento: number): void => {
     reloj.parar();
     // Stop sale de grabación, como en una MPC
     $grabando.set(false);
+    grabandoAhora.clear();
   }
   $sonando.set(sonando);
 };
 
-/** Golpes grabados que el reloj aún no ha programado: no se vuelven a tocar en esta vuelta. */
-const recienGrabados = new Set<string>();
-
-const clic = (momento: number, fuerte: boolean): void => {
-  const contexto = obtenerContexto();
-  const oscilador = contexto.createOscillator();
-  const ganancia = contexto.createGain();
-  oscilador.frequency.value = fuerte ? 1600 : 1000;
-  ganancia.gain.setValueAtTime(0.25, momento);
-  ganancia.gain.exponentialRampToValueAtTime(0.0001, momento + 0.05);
-  // Directo a los altavoces: el metrónomo no se resamplea
-  oscilador.connect(ganancia).connect(contexto.destination);
-  oscilador.start(momento);
-  oscilador.stop(momento + 0.06);
-};
+/** Notas grabadas que el reloj aún no ha programado: no se vuelven a tocar en esta vuelta. */
+const recienGrabadas = new Set<string>();
 
 const programar = (ahora: number, anticipacion: number): void => {
   const proyecto = $proyecto.get();
   if (proyecto === null) return;
   const config = proyecto.secuenciador;
-  // Más anticipación para las notas que caen antes de su paso (desplazamiento negativo)
+  // Más anticipación para las notas que caen antes de su paso (fuera de la rejilla)
   reloj.programar(ahora, anticipacion + reloj.duracionPaso() / 2, (paso, momento, duracion) => {
     if ($metronomo.get() && paso % PASOS_POR_PULSO === 0)
       clic(momento, paso % (PASOS_POR_PULSO * proyecto.tempo.pulsosPorCompas) === 0);
     BANCOS.forEach((_, banco) => {
       const patron = patronActivo(config, banco);
       if (patron === undefined) return;
-      const posicion = paso % patron.largo;
-      patron.pasos.forEach((fila, indice) => {
-        const velocidad = fila[posicion] ?? 0;
-        if (velocidad <= 0 || config.silenciados[banco]?.[indice] === true) return;
-        const clave = `${banco}-${indice}-${paso}`;
-        if (recienGrabados.delete(clave)) return;
-        const desplazamiento = patron.desplazamientos[indice]?.[posicion] ?? 0;
+      const notas = notasPorPaso(patron).get(paso % patron.largo);
+      if (notas === undefined) return;
+      for (const nota of notas) {
+        if (config.silenciados[banco]?.[nota.fila] === true) continue;
+        if (recienGrabadas.delete(nota.id)) continue;
+        const desplazamiento = nota.inicio - Math.round(nota.inicio);
         dispararProgramado(
-          { banco, indice },
-          velocidad,
+          { banco, indice: nota.fila },
+          nota.velocidad,
           momento + desplazamiento * duracion,
-          duracion,
+          nota.duracion * duracion,
+          nota.tono,
         );
-      });
+      }
     });
   });
 };
 
 // --- Grabación en directo ---
 
+/** Notas que se están grabando ahora (pad pulsado), por fuente: se alargan al soltar. */
+const grabandoAhora = new Map<string, { banco: number; id: string; inicio: number }>();
+
 /** Graba el golpe en el patrón de su grupo, con la cuantización elegida. */
-const alGolpe = (fuente: string, lugar: Lugar, velocidad: number, momento: number): void => {
+const alGolpe = (
+  fuente: string,
+  lugar: Lugar,
+  velocidad: number,
+  momento: number,
+  semitonos: number,
+): void => {
   const config = configuracion();
   if (
     config === null ||
@@ -374,37 +440,84 @@ const alGolpe = (fuente: string, lugar: Lugar, velocidad: number, momento: numbe
   if (posicion < -0.5) return;
   const patron = asegurarPatron(lugar.banco);
   if (patron === null) return;
-  const { paso: pasoGlobal, desplazamiento } = cuantizarPosicion(
-    Math.max(0, posicion),
-    config.cuantizacion,
-  );
-  ponerPaso(lugar.banco, lugar.indice, pasoGlobal % patron.largo, velocidad, desplazamiento);
-  // Si cae en un paso que aún no ha sonado, ya ha sonado ahora: que no se repita
-  if (pasoGlobal >= reloj.siguiente())
-    recienGrabados.add(`${lugar.banco}-${lugar.indice}-${pasoGlobal}`);
+  const { paso, desplazamiento } = cuantizarPosicion(Math.max(0, posicion), config.cuantizacion);
+  const inicio = (paso % patron.largo) + desplazamiento;
+  const id = anadirNota(lugar.banco, {
+    fila: lugar.indice,
+    inicio,
+    duracion: 1,
+    tono: semitonos,
+    velocidad,
+  });
+  grabandoAhora.set(fuente, { banco: lugar.banco, id, inicio: posicion });
+  // Si cae en un paso que aún no ha sonado, ya ha sonado ahora: que no se repita en esta vuelta
+  if (paso >= reloj.siguiente()) recienGrabadas.add(id);
 };
 
-// --- Modo pasos ---
+/** Al soltar el pad, la nota grabada dura lo que se mantuvo pulsado. */
+const alSoltar = (fuente: string, momento: number): void => {
+  const grabada = grabandoAhora.get(fuente);
+  if (grabada === undefined) return;
+  grabandoAhora.delete(fuente);
+  const duracion = reloj.posicion(momento) - grabada.inicio;
+  if (duracion > DURACION_MINIMA) cambiarNota(grabada.banco, grabada.id, { duracion });
+};
 
-const enModoPasos = (fuente: string, lugar: Lugar): boolean => {
-  if (!$modoPasos.get() || fuente.startsWith('secuenciador') || fuente === 'editor') return false;
+// --- Modo pasos y modo teclado ---
+
+const interceptar = (fuente: string, lugar: Lugar, velocidad: number): boolean => {
+  if (
+    fuente.startsWith('secuenciador') ||
+    fuente.startsWith('teclado-musical') ||
+    fuente === 'editor'
+  )
+    return false;
   const elegido = $padElegido.get();
+  if ($modoTeclado.get()) {
+    // El pad pulsado es la tecla: el elegido suena en ese semitono
+    const semitonos = lugar.indice + $octavaTeclado.get() * 12;
+    pulsarPad(`teclado-musical:${fuente}`, elegido, velocidad, semitonos);
+    tecladoPulsado.set(fuente, `teclado-musical:${fuente}`);
+    return true;
+  }
+  if (!$modoPasos.get()) return false;
   const patron = asegurarPatron(elegido.banco);
   if (patron === null) return true;
   const paso = $paginaPasos.get() * 16 + lugar.indice;
   if (paso >= patron.largo) return true;
-  const actual = patron.pasos[elegido.indice]?.[paso] ?? 0;
-  ponerPaso(elegido.banco, elegido.indice, paso, actual > 0 ? 0 : VELOCIDAD_POR_DEFECTO);
+  const ocupada = notasEnCasilla(patron, elegido.indice, paso).length > 0;
+  ponerCasilla(elegido.banco, elegido.indice, paso, !ocupada);
   return true;
 };
+
+/** En modo teclado, qué fuente interna suena por cada fuente real (para soltarla). */
+const tecladoPulsado = new Map<string, string>();
 
 export const alternarModoPasos = (): void => {
   $modoPasos.set(!$modoPasos.get());
   if ($modoPasos.get()) {
+    $modoTeclado.set(false);
     const { banco, indice } = $padElegido.get();
     mostrarMensaje(`Modo pasos: los pads ponen y quitan pasos de ${nombrePad(banco, indice)}`);
   }
 };
+
+export const alternarModoTeclado = (): void => {
+  $modoTeclado.set(!$modoTeclado.get());
+  if ($modoTeclado.get()) {
+    $modoPasos.set(false);
+    const { banco, indice } = $padElegido.get();
+    mostrarMensaje(`Modo teclado: los 16 pads tocan ${nombrePad(banco, indice)} en semitonos`);
+  }
+};
+
+export const cambiarOctavaTeclado = (cambio: number): void =>
+  $octavaTeclado.set(
+    Math.min(
+      OCTAVAS_TECLADO.maximo,
+      Math.max(OCTAVAS_TECLADO.minimo, $octavaTeclado.get() + cambio),
+    ),
+  );
 
 // --- Kit ---
 
@@ -447,7 +560,16 @@ export const arrancarSecuenciador = (): void => {
   registrarProgramador(programar);
   escucharTransporte(alTransporte);
   escucharGolpes(alGolpe);
-  interceptarPads(enModoPasos);
+  escucharSueltas((fuente, momento) => {
+    // En modo teclado, al soltar la tecla se suelta la nota que estaba sonando
+    const interna = tecladoPulsado.get(fuente);
+    if (interna !== undefined) {
+      tecladoPulsado.delete(fuente);
+      soltarPad(interna);
+    }
+    alSoltar(fuente, momento);
+  });
+  interceptarPads(interceptar);
   $proyecto.subscribe(alCambiarProyecto);
   // Cada pasada de grabación se deshace de una vez
   $grabando.subscribe((grabando) => agruparHistorial(grabando));
@@ -466,6 +588,7 @@ export const arrancarSecuenciador = (): void => {
         mostrarMensaje(`Precuenta: ${$precuenta.get() ? 'sí' : 'no'}`);
       },
       modoPasos: alternarModoPasos,
+      modoTeclado: alternarModoTeclado,
     },
   });
 };

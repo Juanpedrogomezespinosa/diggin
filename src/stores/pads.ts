@@ -531,8 +531,12 @@ type Pulsado = {
   objetivo: Lugar;
   velocidad: number;
   nivel: number | null;
+  /** Tono del golpe (modo teclado), en semitonos. */
+  semitonos: number;
   /** Para el Note Repeat: siguiente paso de la rejilla. */
   paso: number;
+  /** Voces que ha hecho sonar, para soltarlas al levantar el dedo. */
+  voces: number[];
 };
 
 /** Pads pulsados ahora, por fuente ("teclado:KeyA", "midi:36", "raton:0"). */
@@ -562,11 +566,24 @@ export const interceptarPads = (nuevo: Interceptor | null): void => {
   interceptor = nuevo;
 };
 
-type OyenteGolpe = (fuente: string, lugar: Lugar, velocidad: number, momento: number) => void;
+type OyenteGolpe = (
+  fuente: string,
+  lugar: Lugar,
+  velocidad: number,
+  momento: number,
+  semitonos: number,
+) => void;
 const oyentesGolpes = new Set<OyenteGolpe>();
 /** Avisa de cada golpe que suena (para grabarlo en un patrón). */
 export const escucharGolpes = (oyente: OyenteGolpe): void => {
   oyentesGolpes.add(oyente);
+};
+
+type OyenteSuelta = (fuente: string, momento: number) => void;
+const oyentesSueltas = new Set<OyenteSuelta>();
+/** Avisa cuando se suelta un pad (para grabar la duración de la nota). */
+export const escucharSueltas = (oyente: OyenteSuelta): void => {
+  oyentesSueltas.add(oyente);
 };
 
 type Programador = (ahora: number, anticipacion: number) => void;
@@ -591,29 +608,43 @@ export const dispararProgramado = (
   velocidad: number,
   cuando: number,
   duracion: number,
+  semitonos = 0,
 ): void => {
   const pad = padEn($proyecto.get(), lugar);
   if (motor === null || pad === undefined) return;
-  motor.disparar({ ...lugar, velocidad, cuando });
-  if (pad.modo !== 'unaVez') motor.soltar(lugar.banco, lugar.indice, cuando + duracion);
+  const id = motor.disparar({
+    ...lugar,
+    velocidad,
+    cuando,
+    ...(semitonos === 0 ? {} : { variacion: { semitonos } }),
+  });
+  if (id >= 0 && pad.modo !== 'unaVez') motor.soltarVoz(id, cuando + duracion);
 };
 
 export const ahoraAudio = (): number => motor?.ahora() ?? obtenerContexto().currentTime;
 
 const disparar = (pulsado: Pulsado, cuando?: number): void => {
+  if (motor === null) return;
   const { dieciseisNiveles } = $interpretacion.get();
-  motor?.disparar({
+  const variacion =
+    pulsado.nivel === null ? {} : variacion16Niveles(dieciseisNiveles.parametro, pulsado.nivel);
+  const semitonos = (variacion.semitonos ?? 0) + pulsado.semitonos;
+  const id = motor.disparar({
     ...pulsado.objetivo,
     velocidad: pulsado.velocidad,
     ...(cuando === undefined ? {} : { cuando }),
-    ...(pulsado.nivel === null
-      ? {}
-      : { variacion: variacion16Niveles(dieciseisNiveles.parametro, pulsado.nivel) }),
+    variacion: { ...variacion, ...(semitonos === 0 ? {} : { semitonos }) },
   });
+  if (id >= 0) pulsado.voces.push(id);
 };
 
 /** Golpe en un pad, venga del ratón, del teclado o de la MPD. */
-export const pulsarPad = (fuente: string, { banco, indice }: Lugar, velocidad: number): void => {
+export const pulsarPad = (
+  fuente: string,
+  { banco, indice }: Lugar,
+  velocidad: number,
+  semitonos = 0,
+): void => {
   const proyecto = $proyecto.get();
   if (proyecto === null || motor === null) return;
   void obtenerContexto();
@@ -642,10 +673,15 @@ export const pulsarPad = (fuente: string, { banco, indice }: Lugar, velocidad: n
     objetivo,
     velocidad: fullLevel ? 127 : Math.max(1, Math.min(127, velocidad)),
     nivel: con16 ? indice : null,
+    semitonos,
     paso: 0,
+    voces: [],
   };
+  // Si la misma fuente sigue pulsada (no llegó la suelta), se suelta antes
+  if (pulsados.has(fuente)) soltarPad(fuente);
   disparar(pulsado);
-  for (const oyente of oyentesGolpes) oyente(fuente, objetivo, pulsado.velocidad, motor.ahora());
+  for (const oyente of oyentesGolpes)
+    oyente(fuente, objetivo, pulsado.velocidad, motor.ahora(), semitonos);
   if (repeat.activo) {
     const ahora = motor.ahora();
     const intervalo = segundosRepeat();
@@ -657,14 +693,12 @@ export const pulsarPad = (fuente: string, { banco, indice }: Lugar, velocidad: n
 
 export const soltarPad = (fuente: string): void => {
   const pulsado = pulsados.get(fuente);
-  if (pulsado === undefined) return;
   pulsados.delete(fuente);
-  const sigue = [...pulsados.values()].some(
-    (otro) =>
-      otro.objetivo.banco === pulsado.objetivo.banco &&
-      otro.objetivo.indice === pulsado.objetivo.indice,
-  );
-  if (!sigue) motor?.soltar(pulsado.objetivo.banco, pulsado.objetivo.indice);
+  // Solo se sueltan las voces de este golpe: otra tecla del mismo pad sigue sonando
+  for (const id of pulsado?.voces ?? []) motor?.soltarVoz(id);
+  // Se avisa aunque el golpe lo interceptara el secuenciador (modo teclado)
+  const momento = motor?.ahora() ?? 0;
+  for (const oyente of oyentesSueltas) oyente(fuente, momento);
 };
 
 export const pararTodo = (): void => {
@@ -694,7 +728,7 @@ const programar = (): void => {
         disparar(pulsado, momento);
         // Los golpes del Note Repeat también se graban en el secuenciador
         for (const oyente of oyentesGolpes)
-          oyente(fuente, pulsado.objetivo, pulsado.velocidad, momento);
+          oyente(fuente, pulsado.objetivo, pulsado.velocidad, momento, pulsado.semitonos);
         pulsado.paso += 1;
         momento = momentoPaso(pulsado.paso);
       }

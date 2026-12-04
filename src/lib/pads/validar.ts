@@ -89,6 +89,7 @@ const validarPad = (valor: unknown): Pad => {
     resonancia: numero(valor['resonancia'], base.resonancia, LIMITES_PAD.resonancia),
     adsr: validarAdsr(valor['adsr']),
     bus: opcion(BUSES, valor['bus'], base.bus),
+    notaRaiz: Math.round(numero(valor['notaRaiz'], base.notaRaiz, LIMITES_PAD.notaRaiz)),
   };
 };
 

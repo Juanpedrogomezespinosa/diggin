@@ -7,10 +7,15 @@ import {
   REJILLAS_CUANTIZACION,
   PASOS_MAXIMOS,
   SWING_SECUENCIADOR,
+  DURACION_MINIMA,
+  NOTAS_MAXIMAS,
+  TONO_NOTA,
+  VELOCIDAD_POR_DEFECTO,
   crearConfiguracionSecuenciador,
-  crearIdPatron,
+  crearId,
   type ConfiguracionSecuenciador,
   type Cuantizacion,
+  type Nota,
   type Patron,
 } from '@/lib/secuenciador/formato';
 
@@ -36,34 +41,75 @@ const validarCuantizacion = (valor: unknown): Cuantizacion => {
   };
 };
 
+const validarNota = (valor: unknown): Nota | null => {
+  if (!esObjeto(valor)) return null;
+  const fila = valor['fila'];
+  const inicio = valor['inicio'];
+  if (
+    typeof fila !== 'number' ||
+    !Number.isInteger(fila) ||
+    fila < 0 ||
+    fila >= PADS_POR_BANCO ||
+    typeof inicio !== 'number' ||
+    !Number.isFinite(inicio)
+  )
+    return null;
+  return {
+    id: typeof valor['id'] === 'string' && valor['id'] !== '' ? valor['id'] : crearId(),
+    fila,
+    inicio: limitar(inicio, -DESPLAZAMIENTO_MAXIMO, PASOS_MAXIMOS - DURACION_MINIMA, 0),
+    duracion: limitar(valor['duracion'], DURACION_MINIMA, PASOS_MAXIMOS, 1),
+    tono: Math.round(limitar(valor['tono'], TONO_NOTA.minimo, TONO_NOTA.maximo, 0)),
+    velocidad: Math.round(limitar(valor['velocidad'], 1, 127, VELOCIDAD_POR_DEFECTO)),
+  };
+};
+
+/** Patrones de antes de las notas: una tabla de 16 filas × 64 pasos con velocidades. */
+const notasDeTabla = (pasos: unknown, desplazamientos: unknown): Nota[] => {
+  const filas = Array.isArray(pasos) ? (pasos as unknown[]) : [];
+  const filasDesplazamiento = Array.isArray(desplazamientos) ? (desplazamientos as unknown[]) : [];
+  const notas: Nota[] = [];
+  filas.slice(0, PADS_POR_BANCO).forEach((crudos, fila) => {
+    if (!Array.isArray(crudos)) return;
+    const desplazamientosFila = Array.isArray(filasDesplazamiento[fila])
+      ? (filasDesplazamiento[fila] as unknown[])
+      : [];
+    (crudos as unknown[]).slice(0, PASOS_MAXIMOS).forEach((velocidad, paso) => {
+      const v = Math.round(limitar(velocidad, 0, 127, 0));
+      if (v <= 0) return;
+      const desplazamiento = limitar(
+        desplazamientosFila[paso],
+        -DESPLAZAMIENTO_MAXIMO,
+        DESPLAZAMIENTO_MAXIMO,
+        0,
+      );
+      notas.push({
+        id: crearId(),
+        fila,
+        inicio: paso + desplazamiento,
+        duracion: 1,
+        tono: 0,
+        velocidad: v,
+      });
+    });
+  });
+  return notas;
+};
+
 const validarPatron = (valor: unknown): Patron | null => {
   if (!esObjeto(valor)) return null;
   const banco = valor['banco'];
   if (typeof banco !== 'number' || !Number.isInteger(banco) || banco < 0 || banco >= BANCOS.length)
     return null;
-  const filas = Array.isArray(valor['pasos']) ? (valor['pasos'] as unknown[]) : [];
-  const filasDesplazamiento = Array.isArray(valor['desplazamientos'])
-    ? (valor['desplazamientos'] as unknown[])
-    : [];
+  const notas = Array.isArray(valor['notas'])
+    ? (valor['notas'] as unknown[]).map(validarNota).filter((nota): nota is Nota => nota !== null)
+    : notasDeTabla(valor['pasos'], valor['desplazamientos']);
   return {
-    id: typeof valor['id'] === 'string' && valor['id'] !== '' ? valor['id'] : crearIdPatron(),
+    id: typeof valor['id'] === 'string' && valor['id'] !== '' ? valor['id'] : crearId(),
     nombre: typeof valor['nombre'] === 'string' ? valor['nombre'] : 'Patrón',
     banco,
     largo: LARGOS_PATRON.find((largo) => largo === valor['largo']) ?? 16,
-    pasos: Array.from({ length: PADS_POR_BANCO }, (_, fila) => {
-      const crudos = Array.isArray(filas[fila]) ? (filas[fila] as unknown[]) : [];
-      return Array.from({ length: PASOS_MAXIMOS }, (_, paso) =>
-        Math.round(limitar(crudos[paso], 0, 127, 0)),
-      );
-    }),
-    desplazamientos: Array.from({ length: PADS_POR_BANCO }, (_, fila) => {
-      const crudos = Array.isArray(filasDesplazamiento[fila])
-        ? (filasDesplazamiento[fila] as unknown[])
-        : [];
-      return Array.from({ length: PASOS_MAXIMOS }, (_, paso) =>
-        limitar(crudos[paso], -DESPLAZAMIENTO_MAXIMO, DESPLAZAMIENTO_MAXIMO, 0),
-      );
-    }),
+    notas: notas.slice(0, NOTAS_MAXIMAS),
   };
 };
 

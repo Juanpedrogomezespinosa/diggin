@@ -13,9 +13,14 @@ import {
   $grabando,
   $metronomo,
   $modoPasos,
+  $modoTeclado,
+  $octavaTeclado,
   $precuenta,
+  OCTAVAS_TECLADO,
   $sonando,
   alternarModoPasos,
+  alternarModoTeclado,
+  cambiarOctavaTeclado,
   alternarPlay,
   arrancarSecuenciador,
   cambiarBpm,
@@ -39,6 +44,8 @@ export const TransporteSecuenciador = () => {
   const metronomo = useStore($metronomo);
   const modoPasos = useStore($modoPasos);
   const precuenta = useStore($precuenta);
+  const modoTeclado = useStore($modoTeclado);
+  const octava = useStore($octavaTeclado);
   const elegido = useStore($padElegido);
   const midi = useStore($midi);
   const monitor = useStore($monitor);
@@ -118,6 +125,44 @@ export const TransporteSecuenciador = () => {
       >
         Modo pasos
       </button>
+      <button
+        type="button"
+        onClick={alternarModoTeclado}
+        aria-pressed={modoTeclado}
+        title="Como el Keyboard Mode de Maschine: los 16 pads tocan el pad elegido en 16 semitonos (pad 1 = tono original)"
+        className={`${claseBoton} ${modoTeclado ? claseActivo : ''}`}
+      >
+        Modo teclado
+      </button>
+      {modoTeclado && (
+        <div
+          className="flex items-center gap-1 text-sm"
+          role="group"
+          aria-label="Octava del teclado"
+        >
+          <button
+            type="button"
+            className={`${claseBoton} !px-2 !py-1`}
+            disabled={octava <= OCTAVAS_TECLADO.minimo}
+            onClick={() => cambiarOctavaTeclado(-1)}
+            aria-label="Bajar una octava"
+          >
+            −
+          </button>
+          <span className="w-16 text-center font-mono text-xs">
+            Oct {octava > 0 ? `+${octava}` : octava}
+          </span>
+          <button
+            type="button"
+            className={`${claseBoton} !px-2 !py-1`}
+            disabled={octava >= OCTAVAS_TECLADO.maximo}
+            onClick={() => cambiarOctavaTeclado(1)}
+            aria-label="Subir una octava"
+          >
+            +
+          </button>
+        </div>
+      )}
 
       <label className="flex items-center gap-2 text-sm">
         <span className="text-texto-suave">BPM</span>

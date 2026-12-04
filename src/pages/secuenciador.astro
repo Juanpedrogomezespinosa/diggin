@@ -5,6 +5,7 @@ import { CabeceraPads } from '@/componentes/pads/CabeceraPads';
 import { EditorPad } from '@/componentes/pads/EditorPad';
 import { PanelEfectos } from '@/componentes/pads/PanelEfectos';
 import { RejillaPads } from '@/componentes/pads/RejillaPads';
+import { PianoRoll } from '@/componentes/secuenciador/PianoRoll';
 import { RackCanales } from '@/componentes/secuenciador/RackCanales';
 import { TransporteSecuenciador } from '@/componentes/secuenciador/TransporteSecuenciador';
 
@@ -55,6 +56,7 @@ const claseEnlace =
       <RackCanales client:only="react" />
       <RejillaPads client:only="react" />
     </div>
+    <PianoRoll client:only="react" />
     <EditorPad client:only="react" />
     <PanelEfectos client:only="react" />
     <Mensaje client:only="react" />
