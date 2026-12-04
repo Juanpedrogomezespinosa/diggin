@@ -13,7 +13,14 @@ const claseSelect = 'rounded-md border border-borde-fuerte bg-fondo px-2 py-1 te
  * Configuración general de la canción: tonalidad, tempo y compás. Va en la cabecera de
  * la playlist (`incrustada`) o suelta, como un panel.
  */
-export const BarraProyecto = ({ incrustada = false }: { incrustada?: boolean }) => {
+export const BarraProyecto = ({
+  incrustada = false,
+  conNombre = true,
+}: {
+  incrustada?: boolean;
+  /** En el escritorio el nombre ya está en el selector de proyecto. */
+  conNombre?: boolean;
+}) => {
   const proyecto = useStore($proyecto);
   const bpm = proyecto === null ? 90 : bpmDe(proyecto);
   const [textoBpm, setTextoBpm] = useState(String(bpm));
@@ -37,9 +44,11 @@ export const BarraProyecto = ({ incrustada = false }: { incrustada?: boolean }) 
           : `${clasePanel} flex flex-wrap items-center gap-x-4 gap-y-2 !space-y-0 !py-2`
       }
     >
-      <span className="max-w-64 truncate font-semibold" title={proyecto.nombre}>
-        {proyecto.nombre}
-      </span>
+      {conNombre && (
+        <span className="max-w-64 truncate font-semibold" title={proyecto.nombre}>
+          {proyecto.nombre}
+        </span>
+      )}
       <label className="flex items-center gap-1 text-sm">
         <span className="text-texto-suave">Tonalidad</span>
         <select

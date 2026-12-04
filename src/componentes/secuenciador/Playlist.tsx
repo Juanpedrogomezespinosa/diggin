@@ -7,6 +7,7 @@ import {
   type PointerEvent as EventoPuntero,
 } from 'react';
 import { BarraProyecto } from '@/componentes/secuenciador/BarraProyecto';
+import { usePosicion } from '@/componentes/secuenciador/usePosicion';
 import { claseBoton, clasePanel } from '@/componentes/ui/clases';
 import { BANCOS } from '@/lib/pads/formato';
 import {
@@ -17,7 +18,8 @@ import {
   type Clip,
   type Patron,
 } from '@/lib/secuenciador/formato';
-import { $resampleo, agruparHistorial, bpmDe } from '@/stores/pads';
+import { $padElegido, $resampleo, agruparHistorial, bpmDe } from '@/stores/pads';
+import { abrirVentana } from '@/stores/ventanas';
 import { mostrarMensaje } from '@/stores/interfaz';
 import { $proyecto } from '@/stores/sampler';
 import {
@@ -48,7 +50,6 @@ import {
   exportarAudio,
   hacerUnico,
   pegarClips,
-  posicionCancion,
   renombrarPista,
   vaciarPlaylist,
 } from '@/stores/secuenciador';
@@ -129,26 +130,6 @@ const esCampoDeTexto = (objetivo: EventTarget | null): boolean =>
   objetivo instanceof HTMLElement &&
   (objetivo.isContentEditable || ['INPUT', 'SELECT', 'TEXTAREA'].includes(objetivo.tagName));
 
-/** Posición de la canción que suena, refrescada en cada fotograma mientras hay Play. */
-const usePosicionCancion = (activa: boolean): number | null => {
-  const sonando = useStore($sonando);
-  const [posicion, setPosicion] = useState<number | null>(null);
-  useEffect(() => {
-    if (!sonando || !activa) {
-      setPosicion(null);
-      return;
-    }
-    let fotograma = 0;
-    const avanzar = (): void => {
-      setPosicion(posicionCancion());
-      fotograma = requestAnimationFrame(avanzar);
-    };
-    fotograma = requestAnimationFrame(avanzar);
-    return () => cancelAnimationFrame(fotograma);
-  }, [sonando, activa]);
-  return posicion;
-};
-
 /** Notas del patrón dibujadas en pequeño dentro del clip; se repiten si el clip es más largo. */
 const VistaClip = ({ clip, patron }: { clip: Clip; patron: Patron }) => {
   const id = `notas-${clip.id}`;
@@ -192,7 +173,7 @@ const VistaClip = ({ clip, patron }: { clip: Clip; patron: Patron }) => {
  * las pistas sobre la regla de compases. Barra de herramientas (dibujar, seleccionar,
  * cortar, borrar, silenciar), pistas con mute y solo, y pantalla completa (L).
  */
-export const Playlist = () => {
+export const Playlist = ({ escritorio = false }: { escritorio?: boolean }) => {
   const proyecto = useStore($proyecto);
   const inicio = useStore($inicioCancion);
   const exportando = useStore($exportando);
@@ -208,13 +189,15 @@ export const Playlist = () => {
   const [altoPista, setAltoPista] = useState<number>(ALTO_PISTA.porDefecto);
   const [iman, setIman] = useState<Iman>('compas');
   const [completa, setCompleta] = useState(false);
+  // En el escritorio la playlist es el fondo: ocupa todo y no tiene pantalla completa propia
+  const lleno = completa || escritorio;
   const [seguir, setSeguir] = useState(true);
   const [renombrando, setRenombrando] = useState<number | null>(null);
   const marco = useRef<HTMLDivElement>(null);
   const desplazable = useRef<HTMLDivElement>(null);
   const arrastre = useRef<Arrastre | null>(null);
   const enCancion = proyecto?.secuenciador.modo === 'cancion';
-  const posicion = usePosicionCancion(enCancion);
+  const posicion = usePosicion(enCancion, true);
   const listo = proyecto !== null;
   const sonando = useStore($sonando);
   const grabandoNotas = useStore($grabando);
@@ -240,6 +223,7 @@ export const Playlist = () => {
 
   // Pantalla completa: L la abre y la cierra, Esc la cierra
   useEffect(() => {
+    if (escritorio) return;
     const alPulsar = (evento: globalThis.KeyboardEvent): void => {
       if (esCampoDeTexto(evento.target)) return;
       if (evento.key === 'Escape' && completa) {
@@ -256,7 +240,7 @@ export const Playlist = () => {
       window.removeEventListener('keydown', alPulsar);
       document.body.style.overflow = '';
     };
-  }, [completa]);
+  }, [completa, escritorio]);
 
   const totalActual = proyecto === null ? 0 : largoCancion(proyecto.secuenciador);
   const enBucle = posicion === null || totalActual === 0 ? null : posicion % totalActual;
@@ -299,7 +283,11 @@ export const Playlist = () => {
   const unidad = (sinIman: boolean): number =>
     sinIman ? 1 : iman === 'compas' ? pasosCompas : iman === 'pulso' ? PASOS_POR_PULSO : 1;
 
-  const posicionDe = (evento: EventoPuntero<HTMLDivElement>) => {
+  const posicionDe = (evento: {
+    currentTarget: HTMLDivElement;
+    clientX: number;
+    clientY: number;
+  }) => {
     const caja = evento.currentTarget.getBoundingClientRect();
     return {
       paso: Math.max(0, (evento.clientX - caja.left) / zoom),
@@ -319,6 +307,25 @@ export const Playlist = () => {
 
   const enBorde = (clip: Clip, x: number): boolean =>
     x >= (clip.inicio + clip.largo) * zoom - BORDE_PX;
+
+  /**
+   * Doble clic en un clip (escritorio): abre su patrón. Si tiene notas con otro tono es
+   * melódico y va al piano roll (con el pad que más notas tiene); si no, al Channel Rack.
+   */
+  const abrirClipEnVentana = (id: string): void => {
+    const patron = patronDe(id);
+    if (patron === undefined) return;
+    abrirPatron(id);
+    if (!patron.notas.some((nota) => nota.tono !== 0)) {
+      abrirVentana('canales');
+      return;
+    }
+    const cuentas = new Map<number, number>();
+    for (const nota of patron.notas) cuentas.set(nota.fila, (cuentas.get(nota.fila) ?? 0) + 1);
+    const fila = [...cuentas].sort((a, b) => b[1] - a[1])[0]?.[0] ?? 0;
+    $padElegido.set({ banco: patron.banco, indice: fila });
+    abrirVentana('pianoRoll');
+  };
 
   const elegirPincel = (id: string): void => {
     setPincel(id);
@@ -548,107 +555,111 @@ export const Playlist = () => {
     <section
       aria-labelledby="titulo-playlist"
       className={
-        completa
-          ? 'fixed inset-0 z-50 flex flex-col gap-3 bg-fondo p-4'
-          : `${clasePanel} flex flex-col gap-3 !space-y-0`
+        escritorio
+          ? 'flex h-full flex-col gap-2 rounded-xl border border-borde bg-panel p-3'
+          : completa
+            ? 'fixed inset-0 z-50 flex flex-col gap-3 bg-fondo p-4'
+            : `${clasePanel} flex flex-col gap-3 !space-y-0`
       }
     >
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        <h2 id="titulo-playlist" className="text-lg font-semibold">
-          Playlist
-        </h2>
-        <div role="radiogroup" aria-label="Qué suena con el Play" className="flex">
-          {(
-            [
-              ['patron', 'Patrón', 'Suenan los patrones activos de cada grupo, en bucle'],
-              ['cancion', 'Canción', 'Suena la playlist de principio a fin'],
-            ] as const
-          ).map(([modo, texto, ayuda], indice) => (
+      {!escritorio && (
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+          <h2 id="titulo-playlist" className="text-lg font-semibold">
+            Playlist
+          </h2>
+          <div role="radiogroup" aria-label="Qué suena con el Play" className="flex">
+            {(
+              [
+                ['patron', 'Patrón', 'Suenan los patrones activos de cada grupo, en bucle'],
+                ['cancion', 'Canción', 'Suena la playlist de principio a fin'],
+              ] as const
+            ).map(([modo, texto, ayuda], indice) => (
+              <button
+                key={modo}
+                type="button"
+                role="radio"
+                aria-checked={config.modo === modo}
+                title={ayuda}
+                onClick={() => cambiarModo(modo)}
+                className={`${claseBoton} !px-3 !py-1 !text-sm ${indice === 0 ? '!rounded-r-none' : '-ml-px !rounded-l-none'} ${config.modo === modo ? claseActivo : ''}`}
+              >
+                {texto}
+              </button>
+            ))}
+          </div>
+          {/* Transporte de la playlist: su Play siempre toca la canción */}
+          <div className="flex items-center gap-1.5">
             <button
-              key={modo}
               type="button"
-              role="radio"
-              aria-checked={config.modo === modo}
-              title={ayuda}
-              onClick={() => cambiarModo(modo)}
-              className={`${claseBoton} !px-3 !py-1 !text-sm ${indice === 0 ? '!rounded-r-none' : '-ml-px !rounded-l-none'} ${config.modo === modo ? claseActivo : ''}`}
+              onClick={alternarPlayCancion}
+              aria-pressed={sonando}
+              title="Toca la canción desde el marcador ▼ (pasa a modo canción). Espacio: play / stop"
+              className={`${claseBoton} min-w-24 !py-1 ${sonando ? claseActivo : ''}`}
             >
-              {texto}
+              {sonando ? '■ Stop' : '▶ Play'}
             </button>
-          ))}
-        </div>
-        {/* Transporte de la playlist: su Play siempre toca la canción */}
-        <div className="flex items-center gap-1.5">
-          <button
-            type="button"
-            onClick={alternarPlayCancion}
-            aria-pressed={sonando}
-            title="Toca la canción desde el marcador ▼ (pasa a modo canción). Espacio: play / stop"
-            className={`${claseBoton} min-w-24 !py-1 ${sonando ? claseActivo : ''}`}
-          >
-            {sonando ? '■ Stop' : '▶ Play'}
-          </button>
-          <button
-            type="button"
-            onClick={pulsarGrabar}
-            aria-pressed={grabandoNotas}
-            title="Graba lo que toques en el patrón que suena en cada grupo"
-            className={`${claseBoton} !py-1 ${grabandoNotas ? '!border-red-500 !bg-red-950 text-red-200' : ''}`}
-          >
-            ●
-          </button>
-          <button
-            type="button"
-            onClick={() => $metronomo.set(!metronomo)}
-            aria-pressed={metronomo}
-            title="Metrónomo"
-            className={`${claseBoton} !py-1 ${metronomo ? claseActivo : ''}`}
-          >
-            ♩ Clic
-          </button>
-          <span
-            className="min-w-24 rounded-md border border-borde-fuerte bg-fondo px-2 py-1 text-center font-mono text-sm"
-            title="Compás · pulso · tiempo"
-          >
-            {textoPosicion}
+            <button
+              type="button"
+              onClick={pulsarGrabar}
+              aria-pressed={grabandoNotas}
+              title="Graba lo que toques en el patrón que suena en cada grupo"
+              className={`${claseBoton} !py-1 ${grabandoNotas ? '!border-red-500 !bg-red-950 text-red-200' : ''}`}
+            >
+              ●
+            </button>
+            <button
+              type="button"
+              onClick={() => $metronomo.set(!metronomo)}
+              aria-pressed={metronomo}
+              title="Metrónomo"
+              className={`${claseBoton} !py-1 ${metronomo ? claseActivo : ''}`}
+            >
+              ♩ Clic
+            </button>
+            <span
+              className="min-w-24 rounded-md border border-borde-fuerte bg-fondo px-2 py-1 text-center font-mono text-sm"
+              title="Compás · pulso · tiempo"
+            >
+              {textoPosicion}
+            </span>
+          </div>
+          <BarraProyecto incrustada />
+          <span className="ml-auto flex gap-2">
+            {exportando ? (
+              <button
+                type="button"
+                className={`${clasePequeno} ${claseActivo}`}
+                onClick={cancelarExportar}
+              >
+                ■ Cancelar exportación
+              </button>
+            ) : (
+              <button
+                type="button"
+                className={clasePequeno}
+                disabled={grabando}
+                onClick={() => void exportarAudio()}
+                title={
+                  enCancion
+                    ? 'Graba la playlist (desde el marcador) con los efectos. Tarda lo que dura'
+                    : 'Graba una vuelta de los patrones activos con los efectos. Tarda lo que dura'
+                }
+              >
+                ⤓ Exportar {enCancion ? 'canción' : 'patrones'} a audio
+              </button>
+            )}
+            <button
+              type="button"
+              className={`${clasePequeno} ${completa ? '!border-acento' : ''}`}
+              onClick={() => setCompleta(!completa)}
+              aria-pressed={completa}
+              title={completa ? 'Esc · Volver a la página' : 'L · Pantalla completa'}
+            >
+              {completa ? '✕ Cerrar' : '⛶ Pantalla completa'}
+            </button>
           </span>
         </div>
-        <BarraProyecto incrustada />
-        <span className="ml-auto flex gap-2">
-          {exportando ? (
-            <button
-              type="button"
-              className={`${clasePequeno} ${claseActivo}`}
-              onClick={cancelarExportar}
-            >
-              ■ Cancelar exportación
-            </button>
-          ) : (
-            <button
-              type="button"
-              className={clasePequeno}
-              disabled={grabando}
-              onClick={() => void exportarAudio()}
-              title={
-                enCancion
-                  ? 'Graba la playlist (desde el marcador) con los efectos. Tarda lo que dura'
-                  : 'Graba una vuelta de los patrones activos con los efectos. Tarda lo que dura'
-              }
-            >
-              ⤓ Exportar {enCancion ? 'canción' : 'patrones'} a audio
-            </button>
-          )}
-          <button
-            type="button"
-            className={`${clasePequeno} ${completa ? '!border-acento' : ''}`}
-            onClick={() => setCompleta(!completa)}
-            aria-pressed={completa}
-            title={completa ? 'Esc · Volver a la página' : 'L · Pantalla completa'}
-          >
-            {completa ? '✕ Cerrar' : '⛶ Pantalla completa'}
-          </button>
-        </span>
-      </div>
+      )}
 
       {/* Barra de herramientas, como la de la playlist de FL */}
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-xs">
@@ -800,10 +811,10 @@ export const Playlist = () => {
         )}
       </div>
 
-      <div className={`flex gap-2 ${completa ? 'min-h-0 flex-1' : ''}`}>
+      <div className={`flex gap-2 ${lleno ? 'min-h-0 flex-1' : ''}`}>
         {/* Patrones, como el selector de la playlist de FL */}
         <div
-          className={`flex w-36 shrink-0 flex-col gap-1 overflow-y-auto pr-1 ${completa ? '' : 'max-h-[30rem]'}`}
+          className={`flex w-36 shrink-0 flex-col gap-1 overflow-y-auto pr-1 ${lleno ? '' : 'max-h-[30rem]'}`}
         >
           {patrones.length === 0 && (
             <p className="text-xs text-texto-suave">
@@ -842,7 +853,7 @@ export const Playlist = () => {
         >
           <div
             ref={desplazable}
-            className={`relative overflow-auto rounded-md border border-borde-fuerte bg-fondo ${completa ? 'h-full' : 'max-h-[30rem]'}`}
+            className={`relative overflow-auto rounded-md border border-borde-fuerte bg-fondo ${lleno ? 'h-full' : 'max-h-[30rem]'}`}
           >
             <div className="relative" style={{ width: ANCHO_ETIQUETA + ancho }}>
               {/* Regla de compases: clic para elegir desde dónde suena */}
@@ -954,6 +965,11 @@ export const Playlist = () => {
                   onPointerCancel={alSoltar}
                   onPointerLeave={() => setCorte(null)}
                   onContextMenu={(evento) => evento.preventDefault()}
+                  onDoubleClick={(evento) => {
+                    const { paso, pista } = posicionDe(evento);
+                    const clip = clipEn(pista, paso);
+                    if (escritorio && clip !== undefined) abrirClipEnVentana(clip.patron);
+                  }}
                 >
                   {/* Pistas apagadas (silenciadas, o sin solo cuando hay solos) */}
                   {config.pistas.map((pista, indice) =>
@@ -1034,7 +1050,9 @@ export const Playlist = () => {
         <p className="text-xs text-texto-suave">
           Clic derecho (o arrastrar con él): borrar con cualquier herramienta · ⇧ + arrastrar:
           copiar · Alt: sin imán · ⌘ + rueda: zoom · clic en la regla: desde dónde suena y dónde
-          pega ⌘V · Supr, ⌘A, ⌘C, ⌘X, ⌘D · L: pantalla completa · ⌘Z deshace
+          pega ⌘V · Supr, ⌘A, ⌘C, ⌘X, ⌘D ·{' '}
+          {escritorio ? 'doble clic en un clip: abrir su patrón' : 'L: pantalla completa'} · ⌘Z
+          deshace
         </p>
       )}
     </section>
