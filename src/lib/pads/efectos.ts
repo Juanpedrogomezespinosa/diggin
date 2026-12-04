@@ -1,15 +1,13 @@
 import {
   EFECTOS,
-  anchoEq,
   ataqueCompresor,
   divisionEfecto,
   frecuenciaLog,
-  gananciaEqDb,
   relajacionCompresor,
-  valorIsolator,
   type Efecto,
   type TipoEfecto,
 } from '@/lib/mezcla/catalogo';
+import { bandasDe, ponerBanda } from '@/lib/mezcla/bandas';
 
 // Efectos de los buses y del máster de los pads, con nodos de Web Audio. El lo-fi y el
 // stutter necesitan tocar muestra a muestra: van en un AudioWorklet cargado desde un Blob.
@@ -198,61 +196,33 @@ const montar = (contexto: BaseAudioContext, tipo: TipoEfecto): Montaje => {
         destruir: () => entrada.disconnect(),
       };
 
-    case 'filtroDj': {
-      const filtro = contexto.createBiquadFilter();
-      entrada.connect(filtro);
-      const { salida, mezclar } = conMezcla(contexto, entrada, filtro);
+    case 'filtroDj':
+    case 'isolator':
+    case 'eq': {
+      // Ecualizadores: sus filtros salen de `bandasDe` (los mismos que dibuja el editor)
+      const filtros = bandasDe(tipo, [], contexto.sampleRate).map(() =>
+        contexto.createBiquadFilter(),
+      );
+      let anterior: AudioNode = entrada;
+      for (const filtro of filtros) anterior = anterior.connect(filtro);
+      const ultimo = anterior;
+      // El filtro DJ tiene «Mezcla»; los otros dos, no
+      const conSuMezcla = tipo === 'filtroDj' ? conMezcla(contexto, entrada, ultimo) : null;
       return {
         entrada,
-        salida,
-        ajustar: ([corte = 0.5, resonancia = 0.3, mezcla = 1], _bpm) => {
-          if (corte < 0.5) {
-            filtro.type = 'lowpass';
-            poner(filtro.frequency, frecuenciaLog(0.25 + corte * 1.5), contexto);
-          } else {
-            filtro.type = 'highpass';
-            poner(
-              filtro.frequency,
-              Math.abs(corte - 0.5) < 0.02 ? 10 : frecuenciaLog((corte - 0.5) * 1.5),
-              contexto,
-            );
-          }
-          poner(filtro.Q, 0.7 + resonancia * 14, contexto);
-          mezclar(mezcla);
+        salida: conSuMezcla?.salida ?? ultimo,
+        ajustar: (parametros) => {
+          const bandas = bandasDe(tipo, parametros, contexto.sampleRate);
+          filtros.forEach((filtro, indice) => {
+            const banda = bandas[indice];
+            if (banda !== undefined) ponerBanda(filtro, banda, contexto.currentTime);
+          });
+          conSuMezcla?.mezclar(parametros[2] ?? 1);
         },
         destruir: () => {
           entrada.disconnect();
-          filtro.disconnect();
-          salida.disconnect();
-        },
-      };
-    }
-
-    case 'isolator': {
-      const graves = contexto.createBiquadFilter();
-      const medios = contexto.createBiquadFilter();
-      const agudos = contexto.createBiquadFilter();
-      graves.type = 'lowshelf';
-      graves.frequency.value = 250;
-      medios.type = 'peaking';
-      medios.frequency.value = 1200;
-      medios.Q.value = 0.6;
-      agudos.type = 'highshelf';
-      agudos.frequency.value = 4000;
-      entrada.connect(graves).connect(medios).connect(agudos);
-      return {
-        entrada,
-        salida: agudos,
-        ajustar: ([g = 0.8, m = 0.8, a = 0.8]) => {
-          poner(graves.gain, valorIsolator(g), contexto);
-          poner(medios.gain, valorIsolator(m), contexto);
-          poner(agudos.gain, valorIsolator(a), contexto);
-        },
-        destruir: () => {
-          entrada.disconnect();
-          graves.disconnect();
-          medios.disconnect();
-          agudos.disconnect();
+          for (const filtro of filtros) filtro.disconnect();
+          conSuMezcla?.salida.disconnect();
         },
       };
     }
@@ -485,63 +455,6 @@ const montar = (contexto: BaseAudioContext, tipo: TipoEfecto): Montaje => {
           entrada.disconnect();
           stutter.disconnect();
           salida.disconnect();
-        },
-      };
-    }
-
-    case 'eq': {
-      // Paso alto → graves (estantería) → medios 1 y 2 (campana) → agudos (estantería) →
-      // paso bajo. En el centro, cada banda deja el sonido igual.
-      const pasoAlto = contexto.createBiquadFilter();
-      pasoAlto.type = 'highpass';
-      const graves = contexto.createBiquadFilter();
-      graves.type = 'lowshelf';
-      graves.frequency.value = 100;
-      const medios1 = contexto.createBiquadFilter();
-      medios1.type = 'peaking';
-      const medios2 = contexto.createBiquadFilter();
-      medios2.type = 'peaking';
-      const agudos = contexto.createBiquadFilter();
-      agudos.type = 'highshelf';
-      agudos.frequency.value = 8000;
-      const pasoBajo = contexto.createBiquadFilter();
-      pasoBajo.type = 'lowpass';
-      const cadena = [pasoAlto, graves, medios1, medios2, agudos, pasoBajo];
-      entrada.connect(pasoAlto);
-      for (let i = 1; i < cadena.length; i += 1) cadena[i - 1]?.connect(cadena[i] as AudioNode);
-      const nyquist = contexto.sampleRate / 2;
-      return {
-        entrada,
-        salida: pasoBajo,
-        ajustar: ([
-          alto = 0,
-          g = 0.5,
-          f1 = 0.43,
-          m1 = 0.5,
-          f2 = 0.7,
-          m2 = 0.5,
-          a = 0.5,
-          bajo = 1,
-          q = 0.4,
-        ]) => {
-          poner(pasoAlto.frequency, alto < 0.01 ? 10 : frecuenciaLog(alto), contexto);
-          poner(graves.gain, gananciaEqDb(g), contexto);
-          poner(medios1.frequency, frecuenciaLog(f1), contexto);
-          poner(medios1.gain, gananciaEqDb(m1), contexto);
-          poner(medios2.frequency, frecuenciaLog(f2), contexto);
-          poner(medios2.gain, gananciaEqDb(m2), contexto);
-          poner(medios1.Q, anchoEq(q), contexto);
-          poner(medios2.Q, anchoEq(q), contexto);
-          poner(agudos.gain, gananciaEqDb(a), contexto);
-          poner(
-            pasoBajo.frequency,
-            bajo > 0.99 ? nyquist * 0.99 : Math.min(nyquist * 0.99, frecuenciaLog(bajo)),
-            contexto,
-          );
-        },
-        destruir: () => {
-          entrada.disconnect();
-          for (const filtro of cadena) filtro.disconnect();
         },
       };
     }

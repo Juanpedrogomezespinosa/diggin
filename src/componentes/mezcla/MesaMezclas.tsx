@@ -44,7 +44,8 @@ import {
   repartirGrupo,
   type IdCanal,
 } from '@/stores/mezcla';
-import { $padElegido, escucharGolpes, faderesABuses, nivelMezcla } from '@/stores/pads';
+import { $padElegido, bpmDe, escucharGolpes, faderesABuses, nivelMezcla } from '@/stores/pads';
+import { EditorEfecto } from '@/componentes/mezcla/EditorEfecto';
 import { $proyecto } from '@/stores/sampler';
 
 // Mesa de mezclas como la de FL: una tira por pista (fader, medidor, panorama, mute y
@@ -101,7 +102,7 @@ const Medidor = ({ canal }: { canal: IdCanal }) => {
       // Escala en dB: de -48 a +3
       const alto = (valor: number): number =>
         valor <= 0 ? 0 : Math.min(1, Math.max(0, (20 * Math.log10(valor) + 48) / 51));
-      elemento.style.height = `${alto(mostrado) * 100}%`;
+      elemento.style.height = `${(1 - alto(mostrado)) * 100}%`;
       if (pico.current !== null) {
         pico.current.style.bottom = `${alto(maximo) * 100}%`;
         pico.current.style.background = maximo >= 1 ? '#ef4444' : '#e5e7eb';
@@ -111,16 +112,15 @@ const Medidor = ({ canal }: { canal: IdCanal }) => {
     return () => cancelAnimationFrame(cuadro);
   }, [canal]);
   return (
-    <div className="relative h-full w-2 overflow-hidden rounded-sm bg-black/60" aria-hidden="true">
-      <div
-        ref={barra}
-        className="absolute right-0 bottom-0 left-0"
-        style={{
-          background: 'linear-gradient(to top, #22c55e 0%, #22c55e 70%, #facc15 85%, #ef4444 98%)',
-          backgroundSize: '100% 144px',
-          backgroundPosition: 'bottom',
-        }}
-      />
+    <div
+      className="relative h-full w-2 overflow-hidden rounded-sm"
+      style={{
+        background: 'linear-gradient(to top, #22c55e 0%, #22c55e 70%, #facc15 85%, #ef4444 98%)',
+      }}
+      aria-hidden="true"
+    >
+      {/* Tapa oscura que baja con el nivel: el degradado queda fijo a todo el alto */}
+      <div ref={barra} className="absolute top-0 right-0 left-0 h-full bg-neutral-950" />
       <div ref={pico} className="absolute right-0 left-0 h-px" />
     </div>
   );
@@ -198,7 +198,7 @@ const Tira = ({
         enlazarPad(pad.banco, pad.indice, canal);
         $canalElegido.set(canal);
       }}
-      className={`flex w-[76px] shrink-0 flex-col items-center gap-1.5 rounded-md border px-1 pt-0 pb-1.5 ${
+      className={`flex h-full min-h-[340px] w-[76px] shrink-0 flex-col items-center gap-1.5 rounded-md border px-1 pt-0 pb-1.5 ${
         encima || enlazando
           ? 'border-sky-400 ring-2 ring-sky-400'
           : elegida
@@ -269,7 +269,7 @@ const Tira = ({
           alCambiar={(valor) => cambiarPan(canal, valor)}
         />
       )}
-      <div className="flex h-36 items-stretch gap-1">
+      <div className="flex min-h-36 flex-1 items-stretch gap-1">
         <Medidor canal={canal} />
         <input
           type="range"
@@ -509,11 +509,13 @@ const Detalle = ({
   canal,
   pads,
   conSonido,
+  bpm,
 }: {
   mezclador: Mezclador;
   canal: IdCanal;
   pads: readonly Lugar[];
   conSonido: readonly (Lugar & { nombre: string; canal: IdCanal })[];
+  bpm: number;
 }) => {
   const [abierto, setAbierto] = useState(0);
   const pista =
@@ -527,7 +529,7 @@ const Detalle = ({
   useEffect(() => setAbierto(0), [canal]);
 
   return (
-    <div className="flex w-80 shrink-0 flex-col gap-3 overflow-y-auto border-l border-borde pl-3">
+    <div className="flex w-96 shrink-0 flex-col gap-3 overflow-y-auto border-l border-borde pl-3">
       {pista === null || pista === undefined ? (
         <div className="space-y-2">
           <p className="text-sm font-semibold">Máster</p>
@@ -690,27 +692,32 @@ const Detalle = ({
       </div>
 
       {hueco !== null && (
-        <fieldset className="rounded-lg border border-borde p-2">
-          <legend className="px-1 text-xs font-semibold">
-            {abierto + 1} · {EFECTOS[hueco.tipo].nombre}
-            {!hueco.activo && <span className="ml-1 text-texto-suave">(apagado)</span>}
-          </legend>
-          <div className="grid grid-cols-3 gap-x-1 gap-y-2">
-            {EFECTOS[hueco.tipo].parametros.map((parametro, indice) => (
-              <Ruleta
-                key={parametro.nombre}
-                etiqueta={parametro.nombre}
-                valor={hueco.parametros[indice] ?? parametro.porDefecto}
-                minimo={0}
-                maximo={1}
-                porDefecto={parametro.porDefecto}
-                tamano={34}
-                formatear={parametro.texto}
-                alCambiar={(valor) => cambiarParametro(canal, abierto, indice, valor)}
-              />
-            ))}
+        <section
+          aria-label={`Efecto ${abierto + 1}: ${EFECTOS[hueco.tipo].nombre}`}
+          className="space-y-2 rounded-lg border border-borde p-2"
+        >
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() =>
+                cambiarEfectoHueco(canal, abierto, (e) => ({ ...e, activo: !e.activo }))
+              }
+              aria-pressed={hueco.activo}
+              className={`${clasePequeno} ${hueco.activo ? '!border-green-600 !bg-green-900/60' : ''}`}
+              title="Encender / apagar (para comparar con y sin el efecto)"
+            >
+              {hueco.activo ? '● Encendido' : '○ Apagado'}
+            </button>
+            <span className="text-sm font-semibold">
+              {abierto + 1} · {EFECTOS[hueco.tipo].nombre}
+            </span>
           </div>
-        </fieldset>
+          <EditorEfecto
+            efecto={hueco}
+            bpm={bpm}
+            alCambiar={(parametro, valor) => cambiarParametro(canal, abierto, parametro, valor)}
+          />
+        </section>
       )}
     </div>
   );
@@ -843,7 +850,7 @@ export const MesaMezclas = () => {
         </p>
       )}
       <div className="flex min-h-0 flex-1 gap-3">
-        <div className="flex min-w-0 flex-1 items-start gap-1 overflow-x-auto pb-1">
+        <div className="flex min-w-0 flex-1 items-stretch gap-1 overflow-x-auto pb-1">
           <Tira
             canal="master"
             numero="M"
@@ -879,13 +886,19 @@ export const MesaMezclas = () => {
           <button
             type="button"
             onClick={() => anadirPistaMezcla()}
-            className="h-24 w-[76px] shrink-0 rounded-md border border-dashed border-borde text-2xl text-texto-suave hover:border-acento hover:text-texto"
+            className="h-24 w-[76px] shrink-0 self-start rounded-md border border-dashed border-borde text-2xl text-texto-suave hover:border-acento hover:text-texto"
             aria-label="Añadir una pista"
           >
             +
           </button>
         </div>
-        <Detalle mezclador={mezclador} canal={canal} pads={padsDe(canal)} conSonido={conSonido} />
+        <Detalle
+          mezclador={mezclador}
+          canal={canal}
+          pads={padsDe(canal)}
+          conSonido={conSonido}
+          bpm={bpmDe(proyecto)}
+        />
       </div>
     </section>
   );
