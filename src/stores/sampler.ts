@@ -88,6 +88,7 @@ import {
   type ConfiguracionPads,
 } from '@/lib/pads/formato';
 import type { ConfiguracionSecuenciador } from '@/lib/secuenciador/formato';
+import type { Tonalidad } from '@/lib/musica/teoria';
 import { resumenFiltros } from '@/lib/resumen';
 import { mostrarMensaje } from '@/stores/interfaz';
 
@@ -750,6 +751,17 @@ export const abrirDiggin = async (archivo: File): Promise<void> => {
       };
     }),
     cortes: resultado.proyecto.cortes.map((corte) => ({ ...corte, audio: nuevoIdDe(corte.audio) })),
+    // Los pads guardan el audio de su muestra: también cambia de id
+    pads: {
+      ...resultado.proyecto.pads,
+      bancos: resultado.proyecto.pads.bancos.map((lista) =>
+        lista.map((pad) =>
+          pad.muestra === null
+            ? pad
+            : { ...pad, muestra: { ...pad.muestra, audio: nuevoIdDe(pad.muestra.audio) } },
+        ),
+      ),
+    },
   };
 
   const archivos = new Map<string, Blob>();
@@ -1191,7 +1203,8 @@ const tramoSonoro = async (
   const buffer = obtenerDecodificado(idAudio);
   if (proyecto === null || audio === undefined || buffer === undefined) return null;
   const { transformacion } = proyecto;
-  if (!transformacionActiva(transformacion)) {
+  // Un sonido suelto (un bombo puesto en un pad) suena tal cual, como el kit
+  if (!transformacionActiva(transformacion) || audio.origen === 'sonido') {
     return { buffer, inicio, fin, aOriginal: null, aProcesado: (segundos) => segundos };
   }
   const mapa = mapaTiempos(
@@ -1547,6 +1560,70 @@ export const cambiarSecuenciador = (
   cambio: (secuenciador: ConfiguracionSecuenciador) => ConfiguracionSecuenciador,
 ): void => {
   modificarProyecto((proyecto) => ({ ...proyecto, secuenciador: cambio(proyecto.secuenciador) }));
+};
+
+// --- Configuración general del proyecto (barra «Proyecto») ---
+
+export const cambiarTonalidad = (cambio: Partial<Tonalidad>): void =>
+  modificarProyecto((proyecto) => ({
+    ...proyecto,
+    tonalidad: { ...proyecto.tonalidad, ...cambio },
+  }));
+
+export const COMPAS = { minimo: 2, maximo: 12 } as const;
+
+/** Pulsos por compás (3 = 3/4, 4 = 4/4…). Mueve también la rejilla del sampler. */
+export const cambiarCompas = (pulsos: number): void => {
+  const limitado = Math.round(Math.min(COMPAS.maximo, Math.max(COMPAS.minimo, pulsos)));
+  modificarProyecto((proyecto) => ({
+    ...proyecto,
+    tempo: { ...proyecto.tempo, pulsosPorCompas: limitado },
+  }));
+};
+
+/**
+ * Añade un sonido suelto al proyecto (para ponerlo en un pad): se guarda con el proyecto,
+ * en el navegador y dentro del .diggin. Devuelve su id y duración, o null si no se puede.
+ */
+export const anadirSonidoSuelto = async (
+  archivo: File,
+): Promise<{ id: string; duracion: number; nombre: string } | null> => {
+  const proyecto = $proyecto.get();
+  if (proyecto === null) return null;
+  if (!esArchivoAudio(archivo)) {
+    mostrarMensaje(`"${archivo.name}" no parece un archivo de audio.`);
+    return null;
+  }
+  const id = crearId();
+  let duracion: number;
+  try {
+    duracion = (await decodificarAudio(id, archivo)).duration;
+  } catch {
+    mostrarMensaje(
+      `El navegador no ha podido decodificar "${archivo.name}". Prueba con WAV o MP3.`,
+    );
+    return null;
+  }
+  try {
+    await guardarAudio(id, archivo);
+  } catch {
+    mostrarMensaje('No se ha podido guardar el sonido en el navegador: si recargas, se perderá.');
+  }
+  const audio: AudioProyecto = {
+    id,
+    archivo: `${CARPETA_AUDIO}${id}.${extensionAudio(archivo.type, archivo.name)}`,
+    tipo: archivo.type,
+    nombreOriginal: archivo.name,
+    origen: 'sonido',
+    duracionSegundos: duracion,
+    desfaseInicio: 0,
+    pulsos: null,
+    rejilla: 'fija',
+    recorte: null,
+  };
+  $archivos.set(new Map([...$archivos.get(), [id, archivo]]));
+  modificarProyecto((actual) => ({ ...actual, audios: [...actual.audios, audio] }));
+  return { id, duracion, nombre: nombreSinExtension(archivo.name) };
 };
 
 /** Cambia los pads del proyecto abierto. Se guarda como cualquier otro cambio. */

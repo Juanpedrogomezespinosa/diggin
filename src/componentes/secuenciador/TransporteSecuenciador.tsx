@@ -1,13 +1,9 @@
 import { useStore } from '@nanostores/react';
-import { useEffect, useState } from 'react';
+import { useEffect } from 'react';
 import { claseBoton, clasePanel } from '@/componentes/ui/clases';
 import { Deslizador } from '@/componentes/ui/controles';
-import {
-  BPM_SECUENCIADOR,
-  REJILLAS_CUANTIZACION,
-  SWING_SECUENCIADOR,
-} from '@/lib/secuenciador/formato';
-import { $midi, $monitor, $padElegido, bpmDe, conectarMidi } from '@/stores/pads';
+import { REJILLAS_CUANTIZACION, SWING_SECUENCIADOR } from '@/lib/secuenciador/formato';
+import { $midi, $monitor, $padElegido, conectarMidi } from '@/stores/pads';
 import { $proyecto } from '@/stores/sampler';
 import {
   $grabando,
@@ -23,7 +19,6 @@ import {
   cambiarOctavaTeclado,
   alternarPlay,
   arrancarSecuenciador,
-  cambiarBpm,
   cambiarCuantizacion,
   cambiarSwing,
   cuantizarPatron,
@@ -50,9 +45,6 @@ export const TransporteSecuenciador = () => {
   const midi = useStore($midi);
   const monitor = useStore($monitor);
   const ultimaSenal = monitor[0];
-  const bpm = proyecto === null ? 90 : bpmDe(proyecto);
-  const [textoBpm, setTextoBpm] = useState(String(bpm));
-  useEffect(() => setTextoBpm(String(bpm)), [bpm]);
 
   useEffect(() => {
     arrancarSecuenciador();
@@ -67,14 +59,7 @@ export const TransporteSecuenciador = () => {
   }, []);
 
   if (proyecto === null) return null;
-  const propio = proyecto.secuenciador.bpm !== null;
   const { cuantizacion } = proyecto.secuenciador;
-
-  const aplicarBpm = (): void => {
-    const valor = Number.parseFloat(textoBpm.replace(',', '.'));
-    if (Number.isFinite(valor)) cambiarBpm(valor);
-    else setTextoBpm(String(bpm));
-  };
 
   return (
     <section
@@ -164,31 +149,6 @@ export const TransporteSecuenciador = () => {
         </div>
       )}
 
-      <label className="flex items-center gap-2 text-sm">
-        <span className="text-texto-suave">BPM</span>
-        <input
-          type="text"
-          inputMode="decimal"
-          value={textoBpm}
-          onChange={(evento) => setTextoBpm(evento.target.value)}
-          onBlur={aplicarBpm}
-          onKeyDown={(evento) => {
-            if (evento.key === 'Enter') evento.currentTarget.blur();
-          }}
-          aria-label={`Tempo, de ${BPM_SECUENCIADOR.minimo} a ${BPM_SECUENCIADOR.maximo} BPM`}
-          className="w-20 rounded-md border border-borde-fuerte bg-fondo px-2 py-1 font-mono text-sm"
-        />
-      </label>
-      {propio && (
-        <button
-          type="button"
-          className={`${claseBoton} !px-2 !py-1 !text-xs`}
-          onClick={() => cambiarBpm(null)}
-          title="Vuelve al tempo del sampler"
-        >
-          Tempo del proyecto
-        </button>
-      )}
       <div className="w-56">
         <Deslizador
           etiqueta="Swing"

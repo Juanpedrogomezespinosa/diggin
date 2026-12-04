@@ -7,6 +7,14 @@ import {
   type PointerEvent as EventoPuntero,
 } from 'react';
 import { claseBoton, clasePanel } from '@/componentes/ui/clases';
+import {
+  ACORDES,
+  ajustarAEscala,
+  enEscala,
+  notasAcorde,
+  textoTonalidad,
+  type Herramienta,
+} from '@/lib/musica/teoria';
 import { nombrePad } from '@/lib/pads/formato';
 import { esTeclaNegra, nombreNota } from '@/lib/pads/midi';
 import {
@@ -23,7 +31,7 @@ import { $padElegido, muestraVigente, pulsarPad, soltarPad } from '@/stores/pads
 import { $proyecto } from '@/stores/sampler';
 import {
   $sonando,
-  anadirNota,
+  anadirNotas,
   borrarNotas,
   cambiarNota,
   cambiarVariasNotas,
@@ -32,21 +40,38 @@ import {
 } from '@/stores/secuenciador';
 
 const clasePequeno = `${claseBoton} !px-2 !py-1 !text-xs`;
-const ALTO_FILA_MINIMO = 14;
-const ANCHO_TECLAS = 52;
+const claseSelect = 'rounded-md border border-borde-fuerte bg-fondo px-2 py-1 text-xs';
+const ANCHO_TECLAS = 64;
 const TONOS = Array.from(
   { length: TONO_NOTA.maximo - TONO_NOTA.minimo + 1 },
   (_, i) => TONO_NOTA.maximo - i,
 );
-/** Zoom: 1 = el patrón entero cabe en el ancho; más, se acerca y aparece el desplazamiento. */
-const ZOOMS = [1, 1.5, 2, 3, 4, 6] as const;
+/** Zoom horizontal: 1 = el patrón entero cabe en el ancho; más, se acerca. */
+const ZOOM_H = { minimo: 1, maximo: 8 } as const;
+/** Alto de cada fila (zoom vertical), en píxeles. */
+const ALTO_FILA = { minimo: 12, maximo: 36, porDefecto: 18 } as const;
 const ALTO_REGLA = 18;
-const PASOS_POR_COMPAS = PASOS_POR_PULSO * 4;
 /** Ancho mínimo de un paso, en píxeles, aunque el patrón no quepa. */
 const PASO_MINIMO_PX = 10;
 /** Zona del borde derecho de una nota que sirve para alargarla, en píxeles. */
 const BORDE_PX = 6;
 const FUENTE_AUDICION = 'secuenciador-piano-roll';
+
+/** Opciones del selector de herramienta: una nota, acordes de la escala o acordes fijos. */
+const HERRAMIENTAS: readonly { id: string; texto: string; herramienta: Herramienta }[] = [
+  { id: 'nota', texto: 'Nota', herramienta: { tipo: 'nota' } },
+  { id: 'triada', texto: 'Acorde de la escala (3)', herramienta: { tipo: 'diatonico', notas: 3 } },
+  {
+    id: 'cuatriada',
+    texto: 'Acorde de la escala (4)',
+    herramienta: { tipo: 'diatonico', notas: 4 },
+  },
+  ...ACORDES.map((acorde) => ({
+    id: acorde.id,
+    texto: `Acorde ${acorde.nombre}`,
+    herramienta: { tipo: 'acorde', acorde: acorde.id } as const,
+  })),
+];
 
 type Arrastre =
   | {
@@ -56,7 +81,7 @@ type Arrastre =
       principal: Nota;
       originales: ReadonlyMap<string, Nota>;
     }
-  | { tipo: 'alargar'; x: number; nota: Nota }
+  | { tipo: 'alargar'; x: number; originales: ReadonlyMap<string, Nota>; principal: Nota }
   | null;
 
 /** Vista previa mientras se arrastra: el cambio de cada nota, sin guardarlo todavía. */
@@ -81,38 +106,50 @@ const usePosicionSonando = (): number | null => {
   return posicion;
 };
 
-const textoTono = (tono: number): string => (tono > 0 ? `+${tono}` : String(tono));
+const limitarTono = (tono: number): number =>
+  Math.min(TONO_NOTA.maximo, Math.max(TONO_NOTA.minimo, tono));
+
+const esCampoDeTexto = (objetivo: EventTarget | null): boolean =>
+  objetivo instanceof HTMLElement &&
+  (objetivo.isContentEditable || ['INPUT', 'SELECT', 'TEXTAREA'].includes(objetivo.tagName));
+
+/** Notas copiadas (⌘C), relativas a la primera, para pegarlas en cualquier pad. */
+let portapapeles: { notas: Omit<Nota, 'id' | 'fila'>[]; largo: number } | null = null;
 
 /**
- * Piano roll del pad elegido, como el de FL Studio: el tono en vertical (semitonos sobre
- * el tono del pad) y el tiempo en horizontal. El imán se puede quitar (o saltárselo con
- * Alt) para dejar las notas fuera de la rejilla.
+ * Piano roll del pad elegido, como el de FL Studio: las notas en vertical (a partir de la
+ * nota raíz del pad) y el tiempo en horizontal. Pinta acordes, resalta la escala del
+ * proyecto y el imán se puede quitar (o saltárselo con Alt) para salir de la rejilla.
  */
 export const PianoRoll = () => {
   const proyecto = useStore($proyecto);
   const elegido = useStore($padElegido);
   const posicion = usePosicionSonando();
   const [iman, setIman] = useState<IdRejilla>('1/16');
-  const [nivelZoom, setNivelZoom] = useState(0);
+  const [zoomH, setZoomH] = useState<number>(ZOOM_H.minimo);
+  const [altoFila, setAltoFila] = useState<number>(ALTO_FILA.porDefecto);
   const [completa, setCompleta] = useState(false);
   const [anchoVisible, setAnchoVisible] = useState(800);
   const [altoVisible, setAltoVisible] = useState(400);
+  const [idHerramienta, setIdHerramienta] = useState('nota');
+  const [inversion, setInversion] = useState(0);
+  const [verEscala, setVerEscala] = useState(true);
+  const [soloEscala, setSoloEscala] = useState(false);
   const [seleccion, setSeleccion] = useState<ReadonlySet<string>>(new Set());
   const [duracionNueva, setDuracionNueva] = useState(1);
   const [vista, setVista] = useState<Vista>(new Map());
   const arrastre = useRef<Arrastre>(null);
   const desplazable = useRef<HTMLDivElement>(null);
   const carrilVelocidad = useRef<HTMLDivElement>(null);
-  const contenedor = useRef<HTMLElement>(null);
 
   // El panel aparece cuando carga el proyecto: hasta entonces no hay nada que medir
   const listo = proyecto !== null;
-  // A pantalla completa, las filas crecen hasta llenar el alto
-  const ALTO_FILA = completa
-    ? Math.max(ALTO_FILA_MINIMO, Math.floor((altoVisible - ALTO_REGLA) / TONOS.length))
-    : ALTO_FILA_MINIMO;
+  // A pantalla completa, las filas crecen al menos hasta llenar el alto
+  const altoFilaVista = completa
+    ? Math.max(altoFila, Math.floor((altoVisible - ALTO_REGLA) / TONOS.length))
+    : altoFila;
 
-  // Ancho disponible: la rejilla ocupa todo el panel (o toda la pantalla)
+  // Ancho y alto disponibles: la rejilla ocupa todo el panel (o toda la pantalla)
   useEffect(() => {
     const caja = desplazable.current;
     if (caja === null) return;
@@ -128,18 +165,13 @@ export const PianoRoll = () => {
   useEffect(() => {
     const caja = desplazable.current;
     if (caja !== null)
-      caja.scrollTop = ALTO_REGLA + TONO_NOTA.maximo * ALTO_FILA - caja.clientHeight / 2;
+      caja.scrollTop = ALTO_REGLA + TONO_NOTA.maximo * altoFilaVista - caja.clientHeight / 2;
   }, [completa, listo]);
 
   // Pantalla completa: P la abre y Esc la cierra (y no se desplaza la página de detrás)
   useEffect(() => {
     const alPulsar = (evento: globalThis.KeyboardEvent): void => {
-      const objetivo = evento.target;
-      if (
-        objetivo instanceof HTMLElement &&
-        (objetivo.isContentEditable || ['INPUT', 'SELECT', 'TEXTAREA'].includes(objetivo.tagName))
-      )
-        return;
+      if (esCampoDeTexto(evento.target)) return;
       if (evento.key === 'Escape' && completa) {
         evento.preventDefault();
         setCompleta(false);
@@ -156,11 +188,39 @@ export const PianoRoll = () => {
     };
   }, [completa]);
 
+  // ⌘ + rueda: zoom horizontal; Alt + rueda: zoom vertical (como en FL)
+  useEffect(() => {
+    const caja = desplazable.current;
+    if (caja === null) return;
+    const alRodar = (evento: WheelEvent): void => {
+      if (evento.metaKey || evento.ctrlKey) {
+        evento.preventDefault();
+        setZoomH((actual) =>
+          Math.min(
+            ZOOM_H.maximo,
+            Math.max(ZOOM_H.minimo, actual * (evento.deltaY < 0 ? 1.15 : 1 / 1.15)),
+          ),
+        );
+      } else if (evento.altKey) {
+        evento.preventDefault();
+        setAltoFila((actual) =>
+          Math.min(
+            ALTO_FILA.maximo,
+            Math.max(ALTO_FILA.minimo, actual + (evento.deltaY < 0 ? 2 : -2)),
+          ),
+        );
+      }
+    };
+    caja.addEventListener('wheel', alRodar, { passive: false });
+    return () => caja.removeEventListener('wheel', alRodar);
+  }, [listo]);
+
   // Al cambiar de pad, se olvida la selección
   useEffect(() => setSeleccion(new Set()), [elegido.banco, elegido.indice]);
 
   if (proyecto === null) return null;
   const { banco, indice: fila } = elegido;
+  const { tonalidad } = proyecto;
   const patron = patronActivo(proyecto.secuenciador, banco);
   const largo = patron?.largo ?? 16;
   const notas = patron?.notas.filter((nota) => nota.fila === fila) ?? [];
@@ -168,11 +228,18 @@ export const PianoRoll = () => {
   const muestra = pad === undefined ? null : muestraVigente(proyecto, pad);
   const pasoIman = REJILLAS_CUANTIZACION.find((r) => r.id === iman)?.pasos ?? 0;
   const notaRaiz = pad?.notaRaiz ?? 60;
+  const pasosPorCompas = PASOS_POR_PULSO * proyecto.tempo.pulsosPorCompas;
   // Píxeles por paso: con zoom 1, el patrón entero llena el ancho
-  const zoom =
-    Math.max(PASO_MINIMO_PX, (anchoVisible - ANCHO_TECLAS - 1) / largo) * (ZOOMS[nivelZoom] ?? 1);
+  const zoom = Math.max(PASO_MINIMO_PX, (anchoVisible - ANCHO_TECLAS - 1) / largo) * zoomH;
   const ancho = largo * zoom;
-  const alto = TONOS.length * ALTO_FILA;
+  const alto = TONOS.length * altoFilaVista;
+  const herramienta =
+    HERRAMIENTAS.find((h) => h.id === idHerramienta)?.herramienta ?? ({ tipo: 'nota' } as const);
+  const nombreFila = (tono: number): string => nombreNota(notaRaiz + tono);
+  const dentroEscala = (tono: number): boolean => enEscala(notaRaiz + tono, tonalidad);
+  /** Con «Solo la escala», el tono se lleva a la nota de la escala más cercana. */
+  const aEscala = (tono: number): number =>
+    soloEscala ? limitarTono(ajustarAEscala(notaRaiz + tono, tonalidad) - notaRaiz) : tono;
 
   /** Ajusta al imán (si lo hay y no se pulsa Alt). */
   const ajustar = (pasos: number, libre: boolean): number =>
@@ -180,18 +247,21 @@ export const PianoRoll = () => {
   const ajustarAbajo = (pasos: number, libre: boolean): number =>
     libre || pasoIman === 0 ? pasos : Math.floor(pasos / pasoIman) * pasoIman;
 
-  const escuchar = (tono: number): void => {
-    pulsarPad(FUENTE_AUDICION, elegido, 100, tono);
-    window.setTimeout(() => soltarPad(FUENTE_AUDICION), 180);
+  const escuchar = (tonos: readonly number[]): void => {
+    tonos.forEach((tono, i) => pulsarPad(`${FUENTE_AUDICION}-${i}`, elegido, 100, tono));
+    window.setTimeout(() => tonos.forEach((_, i) => soltarPad(`${FUENTE_AUDICION}-${i}`)), 220);
   };
 
   const puntoEn = (evento: EventoPuntero<HTMLDivElement>): { pasos: number; tono: number } => {
     const caja = evento.currentTarget.getBoundingClientRect();
     const x = evento.clientX - caja.left;
     const y = evento.clientY - caja.top;
-    const indiceTono = Math.min(TONOS.length - 1, Math.max(0, Math.floor(y / ALTO_FILA)));
+    const indiceTono = Math.min(TONOS.length - 1, Math.max(0, Math.floor(y / altoFilaVista)));
     return { pasos: Math.max(0, x / zoom), tono: TONOS[indiceTono] ?? 0 };
   };
+
+  const todas = (): ReadonlySet<string> => new Set(notas.map((nota) => nota.id));
+  const elegidasOTodas = (): ReadonlySet<string> => (seleccion.size > 0 ? seleccion : todas());
 
   const alPulsar = (evento: EventoPuntero<HTMLDivElement>): void => {
     evento.currentTarget.focus();
@@ -206,33 +276,33 @@ export const PianoRoll = () => {
     evento.currentTarget.setPointerCapture(evento.pointerId);
 
     if (nota === undefined) {
-      // Hueco: nota nueva con la última duración usada
-      const { pasos, tono } = puntoEn(evento);
-      const inicio = ajustarAbajo(pasos, evento.altKey);
+      // Hueco: nota (o acorde) nuevo con la última duración usada
+      const punto = puntoEn(evento);
+      const inicio = ajustarAbajo(punto.pasos, evento.altKey);
       if (inicio >= largo) return;
-      const id = anadirNota(banco, {
+      const raiz = herramienta.tipo === 'nota' ? aEscala(punto.tono) : punto.tono;
+      const tonos = notasAcorde(notaRaiz + raiz, herramienta, tonalidad, inversion)
+        .map((n) => n - notaRaiz)
+        .filter((t) => t >= TONO_NOTA.minimo && t <= TONO_NOTA.maximo);
+      const datos = tonos.map((tono) => ({
         fila,
         inicio,
         duracion: duracionNueva,
         tono,
         velocidad: VELOCIDAD_POR_DEFECTO,
-      });
-      setSeleccion(new Set([id]));
-      escuchar(tono);
-      const creada: Nota = {
-        id,
-        fila,
-        inicio,
-        duracion: duracionNueva,
-        tono,
-        velocidad: VELOCIDAD_POR_DEFECTO,
-      };
+      }));
+      const ids = anadirNotas(banco, datos);
+      setSeleccion(new Set(ids));
+      escuchar(tonos);
+      const creadas = datos.map((dato, i) => ({ ...dato, id: ids[i] ?? '' }));
+      const principal = creadas[0];
+      if (principal === undefined) return;
       arrastre.current = {
         tipo: 'mover',
         x: evento.clientX,
         y: evento.clientY,
-        principal: creada,
-        originales: new Map([[id, creada]]),
+        principal,
+        originales: new Map(creadas.map((n) => [n.id, n])),
       };
       return;
     }
@@ -248,19 +318,20 @@ export const PianoRoll = () => {
       elegidas = new Set([nota.id]);
     }
     setSeleccion(elegidas);
+    const originales = new Map(notas.filter((n) => elegidas.has(n.id)).map((n) => [n.id, n]));
 
     const caja = objetivo?.getBoundingClientRect();
     if (caja !== undefined && caja.right - evento.clientX <= BORDE_PX) {
-      arrastre.current = { tipo: 'alargar', x: evento.clientX, nota };
+      arrastre.current = { tipo: 'alargar', x: evento.clientX, principal: nota, originales };
       return;
     }
-    escuchar(nota.tono);
+    escuchar([nota.tono]);
     arrastre.current = {
       tipo: 'mover',
       x: evento.clientX,
       y: evento.clientY,
       principal: nota,
-      originales: new Map(notas.filter((n) => elegidas.has(n.id)).map((n) => [n.id, n])),
+      originales,
     };
   };
 
@@ -269,31 +340,36 @@ export const PianoRoll = () => {
     if (actual === null) return;
     const libre = evento.altKey;
     if (actual.tipo === 'alargar') {
+      // Se alargan todas las elegidas lo mismo que la que se arrastra
+      const { principal } = actual;
       const fin = ajustar(
-        actual.nota.inicio + actual.nota.duracion + (evento.clientX - actual.x) / zoom,
+        principal.inicio + principal.duracion + (evento.clientX - actual.x) / zoom,
         libre,
       );
       const minimo = libre || pasoIman === 0 ? DURACION_MINIMA : pasoIman;
-      const duracion = Math.max(minimo, fin - actual.nota.inicio);
-      setVista(new Map([[actual.nota.id, { ...actual.nota, duracion }]]));
+      const delta = Math.max(minimo, fin - principal.inicio) - principal.duracion;
+      const nueva = new Map<string, { inicio: number; tono: number; duracion: number }>();
+      for (const [id, original] of actual.originales)
+        nueva.set(id, { ...original, duracion: Math.max(minimo, original.duracion + delta) });
+      setVista(nueva);
       return;
     }
     const { principal } = actual;
     const destino = ajustar(principal.inicio + (evento.clientX - actual.x) / zoom, libre);
     const delta = destino - principal.inicio;
-    const deltaTono = -Math.round((evento.clientY - actual.y) / ALTO_FILA);
+    const deltaTono = -Math.round((evento.clientY - actual.y) / altoFilaVista);
     const nueva = new Map<string, { inicio: number; tono: number; duracion: number }>();
     for (const [id, original] of actual.originales) {
       nueva.set(id, {
         inicio: Math.min(largo - DURACION_MINIMA, Math.max(-0.5, original.inicio + delta)),
-        tono: Math.min(TONO_NOTA.maximo, Math.max(TONO_NOTA.minimo, original.tono + deltaTono)),
+        tono: limitarTono(aEscala(original.tono + deltaTono)),
         duracion: original.duracion,
       });
     }
-    // Al cambiar de tono se oye la nota nueva
+    // Al cambiar de nota se oye la nueva
     const tonoAntes = vista.get(principal.id)?.tono ?? principal.tono;
     const tonoAhora = nueva.get(principal.id)?.tono ?? principal.tono;
-    if (tonoAhora !== tonoAntes) escuchar(tonoAhora);
+    if (tonoAhora !== tonoAntes) escuchar([tonoAhora]);
     setVista(nueva);
   };
 
@@ -306,26 +382,94 @@ export const PianoRoll = () => {
     }
     cambiarVariasNotas(banco, vista);
     if (actual.tipo === 'alargar') {
-      const duracion = vista.get(actual.nota.id)?.duracion;
+      const duracion = vista.get(actual.principal.id)?.duracion;
       if (duracion !== undefined) setDuracionNueva(duracion);
     }
     setVista(new Map());
   };
 
+  /** Mueve las notas elegidas: en el tiempo (pasos) o de nota (semitonos). */
+  const desplazar = (pasos: number, semitonos: number): void => {
+    const cambios = new Map<string, Partial<Omit<Nota, 'id'>>>();
+    for (const nota of notas)
+      if (seleccion.has(nota.id))
+        cambios.set(nota.id, {
+          inicio: Math.min(largo - DURACION_MINIMA, Math.max(0, nota.inicio + pasos)),
+          tono: limitarTono(nota.tono + semitonos),
+        });
+    cambiarVariasNotas(banco, cambios);
+  };
+
+  /** Copia las notas elegidas; `pegar` las pone justo detrás de lo copiado (o donde suene). */
+  const copiar = (): void => {
+    const elegidas = notas.filter((nota) => seleccion.has(nota.id));
+    if (elegidas.length === 0) return;
+    const desde = Math.min(...elegidas.map((n) => n.inicio));
+    const hasta = Math.max(...elegidas.map((n) => n.inicio + n.duracion));
+    const paso = pasoIman > 0 ? pasoIman : 1;
+    portapapeles = {
+      notas: elegidas.map(({ inicio, duracion, tono, velocidad }) => ({
+        inicio: inicio - desde,
+        duracion,
+        tono,
+        velocidad,
+      })),
+      largo: Math.max(paso, Math.ceil((hasta - desde) / paso - 0.001) * paso),
+    };
+  };
+
+  const pegarEn = (inicio: number): void => {
+    if (portapapeles === null) return;
+    const datos = portapapeles.notas
+      .map((nota) => ({ ...nota, fila, inicio: nota.inicio + inicio }))
+      .filter((nota) => nota.inicio < largo);
+    setSeleccion(new Set(anadirNotas(banco, datos)));
+  };
+
+  const finDeSeleccion = (): number => {
+    const elegidas = notas.filter((nota) => seleccion.has(nota.id));
+    if (elegidas.length === 0) return 0;
+    const desde = Math.min(...elegidas.map((n) => n.inicio));
+    return desde + (portapapeles?.largo ?? 0);
+  };
+
   const alTeclado = (evento: KeyboardEvent<HTMLDivElement>): void => {
+    const mando = evento.metaKey || evento.ctrlKey;
+    const pasoTeclado = pasoIman > 0 ? pasoIman : 1;
     if ((evento.key === 'Delete' || evento.key === 'Backspace') && seleccion.size > 0) {
-      evento.preventDefault();
       borrarNotas(banco, seleccion);
       setSeleccion(new Set());
-    } else if ((evento.metaKey || evento.ctrlKey) && evento.code === 'KeyA') {
-      evento.preventDefault();
-      setSeleccion(new Set(notas.map((nota) => nota.id)));
-    } else if (evento.code === 'KeyQ' && !evento.metaKey && !evento.ctrlKey) {
-      evento.preventDefault();
-      cuantizarPatron(banco, seleccion.size > 0 ? seleccion : new Set(notas.map((n) => n.id)));
+    } else if (mando && evento.code === 'KeyA') {
+      setSeleccion(todas());
+    } else if (mando && evento.code === 'KeyC') {
+      copiar();
+    } else if (mando && evento.code === 'KeyV') {
+      pegarEn(
+        seleccion.size > 0 ? finDeSeleccion() : Math.max(0, Math.floor(posicion ?? 0) % largo),
+      );
+    } else if (mando && (evento.code === 'KeyD' || evento.code === 'KeyB')) {
+      // Duplicar: copia lo elegido y lo pone detrás, como ⌘B en FL
+      copiar();
+      pegarEn(finDeSeleccion());
+    } else if (evento.code === 'KeyQ' && !mando) {
+      cuantizarPatron(banco, elegidasOTodas());
+    } else if (evento.key === 'ArrowUp' || evento.key === 'ArrowDown') {
+      if (seleccion.size === 0) return;
+      const sentido = evento.key === 'ArrowUp' ? 1 : -1;
+      desplazar(0, sentido * (evento.shiftKey ? 12 : 1));
+    } else if (evento.key === 'ArrowLeft' || evento.key === 'ArrowRight') {
+      if (seleccion.size === 0) return;
+      desplazar((evento.key === 'ArrowRight' ? 1 : -1) * pasoTeclado, 0);
+    } else if (evento.key === 'Escape' && seleccion.size > 0 && !completa) {
+      setSeleccion(new Set());
+    } else {
+      // Espacio (play) y el resto siguen su camino
+      if (evento.code === 'Space') return;
+      evento.stopPropagation();
+      return;
     }
-    // Las teclas no llegan a la rejilla de pads mientras se edita aquí (Espacio sí: play)
-    if (evento.code !== 'Space') evento.stopPropagation();
+    evento.preventDefault();
+    evento.stopPropagation();
   };
 
   /** Barra de velocidad: arrastrar en vertical sobre una nota cambia su velocidad. */
@@ -346,26 +490,24 @@ export const PianoRoll = () => {
     width: ancho,
     height: alto,
     backgroundImage: [
-      // Compases y pulsos
-      `repeating-linear-gradient(to right, var(--color-borde-fuerte) 0 1px, transparent 1px ${zoom * PASOS_POR_PULSO * 4}px)`,
+      // Compases, pulsos y pasos
+      `repeating-linear-gradient(to right, var(--color-borde-fuerte) 0 1px, transparent 1px ${zoom * pasosPorCompas}px)`,
       `repeating-linear-gradient(to right, var(--color-borde) 0 1px, transparent 1px ${zoom * PASOS_POR_PULSO}px)`,
       `repeating-linear-gradient(to right, color-mix(in oklab, var(--color-borde) 45%, transparent) 0 1px, transparent 1px ${zoom}px)`,
     ].join(', '),
   };
   const xSonando = posicion === null ? null : (posicion % largo) * zoom;
   const posicionDe = (nota: Nota) => vista.get(nota.id) ?? nota;
-
-  const nombreFila = (tono: number): string => nombreNota(notaRaiz + tono);
-  const numeroCompases = Math.ceil(largo / PASOS_POR_COMPAS);
+  const numeroCompases = Math.ceil(largo / pasosPorCompas);
+  const textoLetra = Math.min(11, altoFilaVista - 4);
 
   return (
     <section
-      ref={contenedor}
       aria-labelledby="titulo-piano-roll"
       className={
         completa
-          ? 'fixed inset-0 z-50 flex flex-col gap-3 bg-fondo p-4'
-          : `${clasePanel} flex flex-col gap-3 !space-y-0`
+          ? 'fixed inset-0 z-50 flex flex-col gap-2 bg-fondo p-4'
+          : `${clasePanel} flex flex-col gap-2 !space-y-0`
       }
     >
       <div className="flex flex-wrap items-center gap-2">
@@ -376,10 +518,77 @@ export const PianoRoll = () => {
           {nombrePad(banco, fila)} · {muestra?.nombre ?? 'pad vacío'} · raíz {nombreNota(notaRaiz)}{' '}
           · patrón {patron?.nombre ?? 'nuevo'}
         </span>
-        <label className="ml-auto flex items-center gap-1 text-sm">
+        <button
+          type="button"
+          className={`${clasePequeno} ml-auto ${completa ? '!border-acento' : ''}`}
+          onClick={() => setCompleta(!completa)}
+          aria-pressed={completa}
+          title={completa ? 'Esc · Volver a la página' : 'P · Pantalla completa'}
+        >
+          {completa ? '✕ Cerrar' : '⛶ Pantalla completa'}
+        </button>
+      </div>
+
+      {/* Herramientas, como la barra de arriba del piano roll de FL */}
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs">
+        <label className="flex items-center gap-1">
+          <span className="text-texto-suave">Pintar</span>
+          <select
+            className={claseSelect}
+            value={idHerramienta}
+            onChange={(evento) => setIdHerramienta(evento.target.value)}
+            title="Con un acorde, cada clic pone todas sus notas (como los Stamps de FL). «De la escala» sale de la tonalidad del proyecto"
+          >
+            {HERRAMIENTAS.map((h) => (
+              <option key={h.id} value={h.id}>
+                {h.texto}
+              </option>
+            ))}
+          </select>
+        </label>
+        {herramienta.tipo !== 'nota' && (
+          <label className="flex items-center gap-1">
+            <span className="text-texto-suave">Inversión</span>
+            <select
+              className={claseSelect}
+              value={inversion}
+              onChange={(evento) => setInversion(Number(evento.target.value))}
+            >
+              <option value={0}>Fundamental</option>
+              <option value={1}>1.ª</option>
+              <option value={2}>2.ª</option>
+              <option value={3}>3.ª</option>
+            </select>
+          </label>
+        )}
+        <span className="flex items-center gap-2">
+          <span className="text-texto-suave" title="Se cambia en la barra «Proyecto»">
+            Escala: {textoTonalidad(tonalidad)}
+          </span>
+          <label className="flex items-center gap-1">
+            <input
+              type="checkbox"
+              checked={verEscala}
+              onChange={(evento) => setVerEscala(evento.target.checked)}
+            />
+            Resaltar
+          </label>
+          <label
+            className="flex items-center gap-1"
+            title="Las notas nuevas y las que muevas caen solo en notas de la escala"
+          >
+            <input
+              type="checkbox"
+              checked={soloEscala}
+              onChange={(evento) => setSoloEscala(evento.target.checked)}
+            />
+            Solo la escala
+          </label>
+        </span>
+        <label className="flex items-center gap-1">
           <span className="text-texto-suave">Imán</span>
           <select
-            className="rounded-md border border-borde-fuerte bg-fondo px-2 py-1 text-sm"
+            className={claseSelect}
             value={iman}
             onChange={(evento) =>
               setIman(REJILLAS_CUANTIZACION.find((r) => r.id === evento.target.value)?.id ?? '1/16')
@@ -393,60 +602,68 @@ export const PianoRoll = () => {
             ))}
           </select>
         </label>
-        <div className="flex items-center gap-1" role="group" aria-label="Zoom">
+        <label className="flex items-center gap-1" title="⌘ + rueda del ratón">
+          <span className="text-texto-suave">Zoom</span>
+          <input
+            type="range"
+            min={ZOOM_H.minimo}
+            max={ZOOM_H.maximo}
+            step={0.05}
+            value={zoomH}
+            onChange={(evento) => setZoomH(Number(evento.target.value))}
+            onDoubleClick={() => setZoomH(ZOOM_H.minimo)}
+            className="w-28 accent-[var(--color-acento)]"
+            aria-label="Zoom horizontal"
+          />
+        </label>
+        <label className="flex items-center gap-1" title="Alt + rueda del ratón">
+          <span className="text-texto-suave">Alto</span>
+          <input
+            type="range"
+            min={ALTO_FILA.minimo}
+            max={ALTO_FILA.maximo}
+            step={1}
+            value={altoFila}
+            onChange={(evento) => setAltoFila(Number(evento.target.value))}
+            onDoubleClick={() => setAltoFila(ALTO_FILA.porDefecto)}
+            className="w-20 accent-[var(--color-acento)]"
+            aria-label="Zoom vertical"
+          />
+        </label>
+        <span className="ml-auto flex gap-1">
           <button
             type="button"
             className={clasePequeno}
-            aria-label="Alejar"
-            disabled={nivelZoom === 0}
-            onClick={() => setNivelZoom(Math.max(0, nivelZoom - 1))}
+            disabled={notas.length === 0}
+            onClick={() => cuantizarPatron(banco, elegidasOTodas())}
+            title="Q · Con la cuantización del transporte"
           >
-            −
+            Cuantizar {seleccion.size > 0 ? 'selección' : 'todo'}
           </button>
-          <span className="w-10 text-center font-mono text-xs text-texto-suave">
-            {nivelZoom === 0 ? 'Ajust.' : `×${ZOOMS[nivelZoom]}`}
-          </span>
           <button
             type="button"
             className={clasePequeno}
-            aria-label="Acercar"
-            disabled={nivelZoom === ZOOMS.length - 1}
-            onClick={() => setNivelZoom(Math.min(ZOOMS.length - 1, nivelZoom + 1))}
+            disabled={seleccion.size === 0}
+            onClick={() => {
+              copiar();
+              pegarEn(finDeSeleccion());
+            }}
+            title="⌘D · Copia lo elegido y lo pone justo detrás"
           >
-            +
+            Duplicar
           </button>
-        </div>
-        <button
-          type="button"
-          className={clasePequeno}
-          disabled={notas.length === 0}
-          onClick={() =>
-            cuantizarPatron(banco, seleccion.size > 0 ? seleccion : new Set(notas.map((n) => n.id)))
-          }
-          title="Q · Con la cuantización del transporte"
-        >
-          Cuantizar {seleccion.size > 0 ? 'selección' : 'todo'}
-        </button>
-        <button
-          type="button"
-          className={clasePequeno}
-          disabled={seleccion.size === 0}
-          onClick={() => {
-            borrarNotas(banco, seleccion);
-            setSeleccion(new Set());
-          }}
-        >
-          Borrar
-        </button>
-        <button
-          type="button"
-          className={`${clasePequeno} ${completa ? '!border-acento' : ''}`}
-          onClick={() => setCompleta(!completa)}
-          aria-pressed={completa}
-          title={completa ? 'Esc · Volver a la página' : 'P · Pantalla completa'}
-        >
-          {completa ? '✕ Cerrar' : '⛶ Pantalla completa'}
-        </button>
+          <button
+            type="button"
+            className={clasePequeno}
+            disabled={seleccion.size === 0}
+            onClick={() => {
+              borrarNotas(banco, seleccion);
+              setSeleccion(new Set());
+            }}
+          >
+            Borrar
+          </button>
+        </span>
       </div>
 
       <div
@@ -455,7 +672,7 @@ export const PianoRoll = () => {
       >
         <div
           ref={desplazable}
-          className={`overflow-auto ${completa ? 'min-h-0 flex-1' : 'h-[26rem]'}`}
+          className={`overflow-auto ${completa ? 'min-h-0 flex-1' : 'h-[28rem]'}`}
           onScroll={(evento) => {
             if (carrilVelocidad.current !== null)
               carrilVelocidad.current.scrollLeft = evento.currentTarget.scrollLeft;
@@ -475,7 +692,7 @@ export const PianoRoll = () => {
                 <span
                   key={compas}
                   className="absolute top-0 border-l border-borde-fuerte pl-1 font-mono text-[10px] leading-[18px] text-texto-suave"
-                  style={{ left: compas * PASOS_POR_COMPAS * zoom }}
+                  style={{ left: compas * pasosPorCompas * zoom }}
                 >
                   {compas + 1}
                 </span>
@@ -484,34 +701,52 @@ export const PianoRoll = () => {
           </div>
 
           <div className="flex" style={{ width: ANCHO_TECLAS + ancho }}>
-            {/* Teclado: el nombre de cada nota; clic para escucharla */}
+            {/* Teclado de piano: cada fila es una tecla; clic para escucharla */}
             <div
-              className="sticky left-0 z-10 shrink-0 border-r border-borde-fuerte"
+              className="sticky left-0 z-10 shrink-0 border-r border-borde-fuerte bg-neutral-200"
               style={{ width: ANCHO_TECLAS }}
             >
               {TONOS.map((tono) => {
-                const negra = esTeclaNegra(notaRaiz + tono);
-                const esDo = (notaRaiz + tono) % 12 === 0;
+                const nota = notaRaiz + tono;
+                const negra = esTeclaNegra(nota);
+                const raiz = tono === 0;
+                // Línea más marcada entre Si y Do y entre Mi y Fa (donde no hay tecla negra)
+                const corte = ((nota % 12) + 12) % 12 === 0 || ((nota % 12) + 12) % 12 === 5;
                 return (
-                  <button
+                  <div
                     key={tono}
-                    type="button"
+                    role="button"
+                    tabIndex={-1}
+                    aria-label={`Escuchar ${nombreFila(tono)}`}
+                    title={`${nombreFila(tono)}${raiz ? ' (raíz: el sample tal cual)' : ''}`}
                     onPointerDown={() => pulsarPad(FUENTE_AUDICION, elegido, 100, tono)}
                     onPointerUp={() => soltarPad(FUENTE_AUDICION)}
                     onPointerLeave={() => soltarPad(FUENTE_AUDICION)}
-                    className={`block w-full border-b pr-1 text-right font-mono text-[10px] leading-none ${
-                      tono === 0
-                        ? 'border-borde bg-acento text-fondo'
-                        : negra
-                          ? 'border-black bg-neutral-900 text-neutral-500'
-                          : `border-neutral-300 bg-neutral-100 text-neutral-700 ${esDo ? 'font-bold' : ''}`
+                    className={`relative flex cursor-pointer items-center overflow-hidden select-none ${
+                      corte ? 'border-b border-neutral-400' : ''
                     }`}
-                    style={{ height: ALTO_FILA }}
-                    aria-label={`Escuchar ${nombreFila(tono)}`}
-                    title={`${nombreFila(tono)} (${textoTono(tono)} st)`}
+                    style={{ height: altoFilaVista }}
                   >
-                    {negra && tono !== 0 ? '' : nombreFila(tono)}
-                  </button>
+                    {negra ? (
+                      <span
+                        className={`flex h-full w-[68%] items-center justify-end rounded-r-sm pr-1 font-mono leading-none text-white ${
+                          raiz ? 'bg-acento' : 'bg-neutral-800'
+                        }`}
+                        style={{ fontSize: textoLetra }}
+                      >
+                        {nombreFila(tono)}
+                      </span>
+                    ) : (
+                      <span
+                        className={`flex h-full w-full items-center justify-end pr-1 font-mono leading-none ${
+                          raiz ? 'bg-acento text-white' : 'text-neutral-700'
+                        } ${((nota % 12) + 12) % 12 === 0 ? 'font-bold' : ''}`}
+                        style={{ fontSize: textoLetra }}
+                      >
+                        {nombreFila(tono)}
+                      </span>
+                    )}
+                  </div>
                 );
               })}
             </div>
@@ -528,22 +763,26 @@ export const PianoRoll = () => {
               onPointerCancel={alSoltar}
               onKeyDown={alTeclado}
             >
-              {/* Filas de las teclas negras más oscuras y la raíz resaltada, como en FL */}
-              {TONOS.map((tono, i) =>
-                tono === 0 || esTeclaNegra(notaRaiz + tono) || (notaRaiz + tono) % 12 === 0 ? (
+              {/* Filas: teclas negras más oscuras, la escala resaltada y la raíz marcada */}
+              {TONOS.map((tono, i) => {
+                const nota = notaRaiz + tono;
+                const clase =
+                  tono === 0
+                    ? 'bg-acento/15'
+                    : verEscala && dentroEscala(tono)
+                      ? 'bg-acento/[0.06]'
+                      : esTeclaNegra(nota)
+                        ? 'bg-black/35'
+                        : '';
+                const borde = ((nota % 12) + 12) % 12 === 0 ? 'border-b border-borde-fuerte' : '';
+                return clase === '' && borde === '' ? null : (
                   <div
                     key={tono}
-                    className={`pointer-events-none absolute inset-x-0 ${
-                      tono === 0
-                        ? 'bg-acento/15'
-                        : esTeclaNegra(notaRaiz + tono)
-                          ? 'bg-black/30'
-                          : 'border-b border-borde-fuerte'
-                    }`}
-                    style={{ top: i * ALTO_FILA, height: ALTO_FILA }}
+                    className={`pointer-events-none absolute inset-x-0 ${clase} ${borde}`}
+                    style={{ top: i * altoFilaVista, height: altoFilaVista }}
                   />
-                ) : null,
-              )}
+                );
+              })}
               {notas.map((nota) => {
                 const { inicio, tono, duracion } = posicionDe(nota);
                 const elegida = seleccion.has(nota.id);
@@ -558,15 +797,18 @@ export const PianoRoll = () => {
                     }`}
                     style={{
                       left: inicio * zoom,
-                      top: (TONO_NOTA.maximo - tono) * ALTO_FILA + 1,
+                      top: (TONO_NOTA.maximo - tono) * altoFilaVista + 1,
                       width: anchoNota,
-                      height: ALTO_FILA - 2,
+                      height: altoFilaVista - 2,
                       opacity: 0.45 + (nota.velocidad / 127) * 0.55,
                     }}
                     title={`${nombreFila(tono)} · paso ${(inicio + 1).toFixed(2).replace('.', ',')} · dura ${duracion.toFixed(2).replace('.', ',')} pasos · velocidad ${nota.velocidad}${fueraDeRejilla ? ' · fuera de la rejilla' : ''}`}
                   >
-                    {anchoNota > 28 && (
-                      <span className="pointer-events-none block truncate pl-0.5 font-mono text-[9px] leading-[10px] text-fondo">
+                    {anchoNota > 26 && altoFilaVista >= 12 && (
+                      <span
+                        className="pointer-events-none flex h-full items-center truncate pl-0.5 font-mono leading-none text-fondo"
+                        style={{ fontSize: Math.min(10, altoFilaVista - 5) }}
+                      >
                         {nombreFila(tono)}
                       </span>
                     )}
@@ -593,7 +835,7 @@ export const PianoRoll = () => {
             className="shrink-0 border-r border-borde-fuerte pt-1 pr-1 text-right text-[10px] text-texto-suave"
             style={{ width: ANCHO_TECLAS }}
           >
-            Vel.
+            Velocidad
           </span>
           <div ref={carrilVelocidad} className="min-w-0 flex-1 overflow-hidden">
             <div
@@ -622,11 +864,12 @@ export const PianoRoll = () => {
 
       {!completa && (
         <p className="text-xs text-texto-suave">
-          Clic: nota nueva (con la última duración) · Arrastrar: mover (en vertical cambia la nota)
-          · Borde derecho: alargar · Clic derecho: borrar · Mayús + clic: añadir a la selección ·
-          Alt: sin imán (fuera de la rejilla) · Supr: borrar la selección · ⌘A: todas · Q: cuantizar
-          · P: pantalla completa · Barra de abajo: velocidad · La nota raíz (la del sample tal cual)
-          se cambia en el editor del pad
+          Clic: nota o acorde nuevo (con la última duración) · Arrastrar: mover · Borde derecho:
+          alargar · Clic derecho: borrar · Mayús + clic: añadir a la selección · Alt: sin imán ·
+          Flechas: mover lo elegido (Mayús + ↑↓: una octava) · ⌘C / ⌘V: copiar y pegar · ⌘D:
+          duplicar · ⌘A: todas · Supr: borrar · Q: cuantizar · ⌘ + rueda: zoom · Alt + rueda: alto ·
+          P: pantalla completa · La nota raíz (la del sample tal cual) se cambia en el editor del
+          pad
         </p>
       )}
     </section>

@@ -185,6 +185,13 @@ export const anadirNota = (banco: number, datos: Omit<Nota, 'id'>): string => {
   return nota.id;
 };
 
+/** Añade varias notas de una vez (un acorde, lo pegado): un solo paso de deshacer. */
+export const anadirNotas = (banco: number, datos: readonly Omit<Nota, 'id'>[]): string[] => {
+  const nuevas = datos.map((dato) => limitarNota(crearNota(dato)));
+  cambiarNotas(banco, (notas) => [...notas, ...nuevas]);
+  return nuevas.map((nota) => nota.id);
+};
+
 export const cambiarNota = (banco: number, id: string, cambio: Partial<Omit<Nota, 'id'>>): void =>
   cambiarNotas(banco, (notas) =>
     notas.map((nota) => (nota.id === id ? limitarNota({ ...nota, ...cambio }) : nota)),

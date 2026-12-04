@@ -1,5 +1,6 @@
 import { useStore } from '@nanostores/react';
 import { useState } from 'react';
+import { NavegadorSonidos } from '@/componentes/pads/NavegadorSonidos';
 import { RecortePad } from '@/componentes/pads/RecortePad';
 import { esAudioKit } from '@/lib/secuenciador/kit';
 import { nombreNota } from '@/lib/pads/midi';
@@ -21,6 +22,7 @@ import {
 } from '@/lib/pads/formato';
 import {
   $ajustesCopiados,
+  $fijarElegido,
   $padElegido,
   ajustesAlBanco,
   cambiarAdsrBanco,
@@ -29,11 +31,12 @@ import {
   copiarAjustes,
   muestraVigente,
   pegarAjustes,
+  ponerSonidoEnPad,
   pulsarPad,
   soltarPad,
   vaciarPad,
 } from '@/stores/pads';
-import { $proyecto, asignarCorteAPad } from '@/stores/sampler';
+import { $proyecto, asignarCorteAPad, cambiarSecuenciador, esArchivoAudio } from '@/stores/sampler';
 
 const claseSelect = 'w-full rounded-md border border-borde-fuerte bg-fondo px-2 py-1 text-sm';
 const segundos = (valor: number): string =>
@@ -88,12 +91,25 @@ export const EditorPad = () => {
   const proyecto = useStore($proyecto);
   const lugar = useStore($padElegido);
   const copiados = useStore($ajustesCopiados);
+  const fijado = useStore($fijarElegido);
   const [nivel, setNivel] = useState<Nivel>('pad');
+  const [navegando, setNavegando] = useState(false);
+  const [soltando, setSoltando] = useState(false);
   if (proyecto === null) return null;
   const pad = proyecto.pads.bancos[lugar.banco]?.[lugar.indice];
   if (pad === undefined) return null;
   const muestra = muestraVigente(proyecto, pad);
   const esKit = muestra !== null && esAudioKit(muestra.audio);
+  // Sonido suelto: un archivo puesto en el pad, sin corte en el sampler
+  const esSuelto = muestra !== null && !esKit && muestra.corte === '';
+  const silenciado = proyecto.secuenciador.silenciados[lugar.banco]?.[lugar.indice] === true;
+  const alternarSilencio = (): void =>
+    cambiarSecuenciador((config) => ({
+      ...config,
+      silenciados: config.silenciados.map((lista, b) =>
+        b !== lugar.banco ? lista : lista.map((valor, i) => (i === lugar.indice ? !valor : valor)),
+      ),
+    }));
   const nombre = nombrePad(lugar.banco, lugar.indice);
   const adsrBanco = proyecto.pads.adsrBancos[lugar.banco] ?? null;
   const letraBanco = BANCOS[lugar.banco] ?? '?';
@@ -108,7 +124,25 @@ export const EditorPad = () => {
   const heredada = adsrEfectiva(proyecto.pads, lugar.banco, pad);
 
   return (
-    <section aria-labelledby="titulo-editor-pad" className={`${clasePanel} !space-y-4`}>
+    <section
+      aria-labelledby="titulo-editor-pad"
+      className={`${clasePanel} !space-y-4 ${soltando ? 'outline-2 outline-acento' : ''}`}
+      onDragOver={(evento) => {
+        if (!evento.dataTransfer.types.includes('Files')) return;
+        evento.preventDefault();
+        setSoltando(true);
+      }}
+      onDragLeave={(evento) => {
+        if (!evento.currentTarget.contains(evento.relatedTarget as Node | null)) setSoltando(false);
+      }}
+      onDrop={(evento) => {
+        const archivo = [...evento.dataTransfer.files].find(esArchivoAudio);
+        setSoltando(false);
+        if (archivo === undefined) return;
+        evento.preventDefault();
+        void ponerSonidoEnPad(lugar, { tipo: 'archivo', archivo });
+      }}
+    >
       <div className="flex flex-wrap items-center gap-2">
         <h2 id="titulo-editor-pad" className="text-lg font-semibold">
           Pad {nombre}
@@ -130,6 +164,33 @@ export const EditorPad = () => {
           onClick={() => vaciarPad(lugar)}
         >
           Vaciar
+        </button>
+        <button
+          type="button"
+          className={`${claseBoton} !px-2 !py-1 !text-xs ${navegando ? '!border-acento !bg-acento/25' : ''}`}
+          aria-expanded={navegando}
+          onClick={() => setNavegando(!navegando)}
+          title="Pon otro sonido (del kit, de tus cortes o de un archivo) sin perder los ajustes. También puedes soltar un archivo de audio encima de este panel"
+        >
+          ⇄ Cambiar sonido
+        </button>
+        <button
+          type="button"
+          className={`${claseBoton} !px-2 !py-1 !text-xs ${silenciado ? '!border-red-500 !bg-red-950 text-red-200' : ''}`}
+          aria-pressed={silenciado}
+          onClick={alternarSilencio}
+          title="Silencia el pad en los patrones del secuenciador (es el punto de su fila en el Channel Rack). Al tocarlo a mano sigue sonando"
+        >
+          {silenciado ? 'Silenciado' : 'Mute'}
+        </button>
+        <button
+          type="button"
+          className={`${claseBoton} !px-2 !py-1 !text-xs ${fijado ? '!border-acento !bg-acento/25' : ''}`}
+          aria-pressed={fijado}
+          onClick={() => $fijarElegido.set(!fijado)}
+          title="Sin fijar, el editor sigue al último pad que tocas. Fijado, se queda en este aunque toques otros"
+        >
+          {fijado ? '🔒 Fijado' : 'Sigue lo que tocas'}
         </button>
         <div
           role="group"
@@ -164,6 +225,8 @@ export const EditorPad = () => {
         </div>
       </div>
 
+      {navegando && <NavegadorSonidos lugar={lugar} alCerrar={() => setNavegando(false)} />}
+
       <label className="block space-y-1 text-sm">
         <span className="text-texto-suave">Corte</span>
         <select
@@ -177,9 +240,11 @@ export const EditorPad = () => {
           <option value="">
             {esKit
               ? `Kit: ${muestra.nombre}`
-              : muestra !== null && !muestra.vinculada
-                ? `${muestra.nombre} (desvinculado)`
-                : 'Vacío'}
+              : esSuelto
+                ? `Sonido: ${muestra.nombre}`
+                : muestra !== null && !muestra.vinculada
+                  ? `${muestra.nombre} (desvinculado)`
+                  : 'Vacío'}
           </option>
           {proyecto.cortes.map((corte) => (
             <option key={corte.id} value={corte.id}>
@@ -187,7 +252,7 @@ export const EditorPad = () => {
             </option>
           ))}
         </select>
-        {muestra !== null && !muestra.vinculada && !esKit && (
+        {muestra !== null && !muestra.vinculada && !esKit && !esSuelto && (
           <span className="block text-xs text-aviso">
             Ese corte ya no está en el sampler: el pad suena con el tramo que se guardó al
             asignarlo.

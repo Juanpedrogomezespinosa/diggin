@@ -63,12 +63,20 @@ import { descargarArchivo } from '@/lib/proyecto/archivo';
 import { guardarTraspaso } from '@/lib/proyecto/almacen';
 import type { Proyecto } from '@/lib/proyecto/formato';
 import type { ConfiguracionSecuenciador } from '@/lib/secuenciador/formato';
-import { esAudioKit, sonidoKit } from '@/lib/secuenciador/kit';
+import {
+  PREFIJO_KIT,
+  duracionKit,
+  esAudioKit,
+  sonidoKit,
+  type IdSonidoKit,
+} from '@/lib/secuenciador/kit';
 import { mostrarMensaje } from '@/stores/interfaz';
 import {
   $idProyecto,
   $proyecto,
+  anadirSonidoSuelto,
   arrancarPads,
+  asignarCorteAPad,
   asignarCortesAPads,
   cambiarPads,
   cambiarSecuenciador,
@@ -145,6 +153,65 @@ export const cambiarPad = ({ banco, indice }: Lugar, cambio: (pad: Pad) => Pad):
 
 export const vaciarPad = (lugar: Lugar): void =>
   cambiarPad(lugar, (pad) => ({ ...pad, muestra: null, recorte: RECORTE_COMPLETO }));
+
+// --- Cambiar el sonido de un pad (navegador de sonidos) ---
+
+/** Fijado, el pad elegido no cambia al tocar otros: el editor se queda en el que estás. */
+export const $fijarElegido = atom(false);
+
+/** De dónde sale el sonido nuevo de un pad: el kit, un corte del sampler o un archivo. */
+export type FuenteSonido =
+  | { tipo: 'kit'; id: IdSonidoKit; nombre: string }
+  | { tipo: 'corte'; id: string }
+  | { tipo: 'archivo'; archivo: File };
+
+/**
+ * Cambia el sonido de un pad y conserva sus ajustes (volumen, tono, envolvente, efectos).
+ * Se puede deshacer.
+ */
+export const ponerSonidoEnPad = async (lugar: Lugar, fuente: FuenteSonido): Promise<void> => {
+  const pad = nombrePad(lugar.banco, lugar.indice);
+  if (fuente.tipo === 'corte') {
+    if (asignarCorteAPad(fuente.id, lugar) !== null) mostrarMensaje(`Corte puesto en ${pad}`);
+    return;
+  }
+  let muestra: MuestraPad;
+  if (fuente.tipo === 'kit') {
+    muestra = {
+      corte: '',
+      audio: `${PREFIJO_KIT}${fuente.id}`,
+      inicio: 0,
+      fin: duracionKit(fuente.id),
+      nombre: fuente.nombre,
+    };
+  } else {
+    const suelto = await anadirSonidoSuelto(fuente.archivo);
+    if (suelto === null) return;
+    muestra = {
+      corte: '',
+      audio: suelto.id,
+      inicio: 0,
+      fin: suelto.duracion,
+      nombre: suelto.nombre,
+    };
+  }
+  cambiarPad(lugar, (actual) => ({ ...actual, muestra, recorte: RECORTE_COMPLETO }));
+  mostrarMensaje(`${muestra.nombre} en ${pad} (⌘Z lo deshace)`);
+};
+
+let previa: AudioBufferSourceNode | null = null;
+
+/** Escucha un sonido del kit antes de ponerlo, sin tocar ningún pad. */
+export const escucharKit = async (id: IdSonidoKit): Promise<void> => {
+  const buffer = await sonidoKit(`${PREFIJO_KIT}${id}`);
+  if (buffer === null || buffer === undefined) return;
+  const contexto = obtenerContexto();
+  previa?.stop();
+  previa = contexto.createBufferSource();
+  previa.buffer = buffer;
+  previa.connect(contexto.destination);
+  previa.start();
+};
 
 /** Vacía los 16 pads de un banco (sus ajustes se quedan). */
 export const vaciarBanco = (banco: number): void =>
@@ -659,7 +726,7 @@ export const pulsarPad = (
   if ($resampleo.get().tipo === 'armado') empezarCaptura();
   const { fullLevel, dieciseisNiveles, repeat } = $interpretacion.get();
   const con16 = dieciseisNiveles.activo;
-  if (!con16) $padElegido.set({ banco, indice });
+  if (!con16 && !$fijarElegido.get()) $padElegido.set({ banco, indice });
   const objetivo = con16 ? dieciseisNiveles.origen : { banco, indice };
   const pad = padEn(proyecto, objetivo);
   if (pad === undefined) return;
