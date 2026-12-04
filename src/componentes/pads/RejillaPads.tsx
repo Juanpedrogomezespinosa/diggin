@@ -3,6 +3,7 @@ import { useEffect, useState, type DragEvent, type PointerEvent as EventoPuntero
 import { claseBoton, clasePanel } from '@/componentes/ui/clases';
 import { BANCOS, esRecorteCompleto, nombrePad } from '@/lib/pads/formato';
 import { clavePad } from '@/lib/pads/motorPads';
+import { esAudioKit } from '@/lib/secuenciador/kit';
 import {
   $bancoVisible,
   $eligiendoGrupo,
@@ -311,7 +312,8 @@ export const RejillaPads = () => {
                 </span>
                 <span className="flex flex-wrap gap-1 text-[10px] text-texto-suave">
                   {muestra !== null && !listos.has(clave) && <span>cargando…</span>}
-                  {muestra !== null && !muestra.vinculada && (
+                  {muestra !== null && esAudioKit(muestra.audio) && <span>KIT</span>}
+                  {muestra !== null && !muestra.vinculada && !esAudioKit(muestra.audio) && (
                     <span title="El corte ya no existe: suena el tramo guardado">desvinculado</span>
                   )}
                   {pad.reverse && <span>REV</span>}

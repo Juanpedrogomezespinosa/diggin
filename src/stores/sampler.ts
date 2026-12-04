@@ -87,6 +87,7 @@ import {
   nombrePad,
   type ConfiguracionPads,
 } from '@/lib/pads/formato';
+import type { ConfiguracionSecuenciador } from '@/lib/secuenciador/formato';
 import { resumenFiltros } from '@/lib/resumen';
 import { mostrarMensaje } from '@/stores/interfaz';
 
@@ -1540,6 +1541,13 @@ export const editarEnEditor = async (idCorte: string | null): Promise<void> => {
 };
 
 // --- Pads (/pads) ---
+
+/** Cambia el secuenciador del proyecto abierto. Se guarda como cualquier otro cambio. */
+export const cambiarSecuenciador = (
+  cambio: (secuenciador: ConfiguracionSecuenciador) => ConfiguracionSecuenciador,
+): void => {
+  modificarProyecto((proyecto) => ({ ...proyecto, secuenciador: cambio(proyecto.secuenciador) }));
+};
 
 /** Cambia los pads del proyecto abierto. Se guarda como cualquier otro cambio. */
 export const cambiarPads = (cambio: (pads: ConfiguracionPads) => ConfiguracionPads): void => {

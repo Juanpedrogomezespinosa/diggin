@@ -33,9 +33,16 @@ export const MMC = {
   parar: 0x01,
   play: 0x02,
   playDiferido: 0x03,
+  /** Record Strobe: lo que manda el Rec de la MPD226. */
   grabar: 0x06,
+  /** Record Pause: otros controladores lo mandan al pulsar Rec. */
+  pausaGrabacion: 0x08,
   pausa: 0x09,
 } as const;
+
+/** Comandos MMC que cuentan como pulsar Rec. */
+export const esRecMmc = (numero: number): boolean =>
+  numero === MMC.grabar || numero === MMC.pausaGrabacion;
 
 export const interpretarMidi = (datos: ArrayLike<number>): MensajeMidi => {
   const estado = datos[0] ?? 0;
@@ -170,6 +177,33 @@ export const ETIQUETAS_CICLABLE: Record<Ciclable, string> = {
   grupo: 'Grupo de corte del pad elegido',
 };
 
+/** Acciones de un botón para producir sin tocar el ordenador. */
+export const ACCIONES = [
+  'deshacer',
+  'rehacer',
+  'cuantizar',
+  'metronomo',
+  'precuenta',
+  'modoPasos',
+] as const;
+export type Accion = (typeof ACCIONES)[number];
+export const ETIQUETAS_ACCION: Record<Accion, string> = {
+  deshacer: 'Deshacer',
+  rehacer: 'Rehacer',
+  cuantizar: 'Secuenciador: cuantizar el patrón',
+  metronomo: 'Secuenciador: metrónomo',
+  precuenta: 'Secuenciador: precuenta',
+  modoPasos: 'Secuenciador: modo pasos',
+};
+
+export const ACCIONES_TRANSPORTE = ['play', 'stop', 'grabar'] as const;
+export type AccionTransporte = (typeof ACCIONES_TRANSPORTE)[number];
+export const ETIQUETAS_TRANSPORTE: Record<AccionTransporte, string> = {
+  play: 'Play',
+  stop: 'Stop',
+  grabar: 'Rec',
+};
+
 export type Destino =
   | { tipo: 'pad'; banco: number; indice: number }
   | { tipo: 'efecto'; ranura: RanuraEfecto; parametro: number }
@@ -179,7 +213,8 @@ export type Destino =
   | { tipo: 'alternar'; que: Alternable }
   | { tipo: 'ciclar'; que: Ciclable }
   | { tipo: 'repeat'; propiedad: 'division' | 'swing' }
-  | { tipo: 'transporte'; accion: 'play' | 'stop' }
+  | { tipo: 'transporte'; accion: AccionTransporte }
+  | { tipo: 'accion'; que: Accion }
   | { tipo: 'panico' };
 
 /** Clave estable de un destino, para compararlos y guardarlos. */
@@ -201,6 +236,8 @@ export const claveDestino = (destino: Destino): string => {
       return `repeat:${destino.propiedad}`;
     case 'transporte':
       return `transporte:${destino.accion}`;
+    case 'accion':
+      return `accion:${destino.que}`;
     case 'panico':
       return 'panico';
   }
@@ -225,7 +262,9 @@ export const describirDestino = (destino: Destino): string => {
     case 'repeat':
       return destino.propiedad === 'division' ? 'Note Repeat: división' : 'Note Repeat: swing';
     case 'transporte':
-      return destino.accion === 'play' ? 'Play' : 'Stop';
+      return ETIQUETAS_TRANSPORTE[destino.accion];
+    case 'accion':
+      return ETIQUETAS_ACCION[destino.que];
     case 'panico':
       return 'Parar todo';
   }
@@ -403,10 +442,11 @@ export const PASOS_ASISTENTE: readonly PasoAsistente[] = [
   {
     texto: 'Transporte',
     ayuda:
-      'Pulsa Play y luego Stop. Si la MPD está en modo MMC o MIDI, ya funcionan sin asignarlos: salta el paso.',
+      'Pulsa Play, Stop y Rec, en ese orden. Si la MPD está en modo MMC, ya funcionan sin asignarlos: salta el paso.',
     destinos: [
       { tipo: 'transporte', accion: 'play' },
       { tipo: 'transporte', accion: 'stop' },
+      { tipo: 'transporte', accion: 'grabar' },
     ],
   },
 ];

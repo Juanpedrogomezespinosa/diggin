@@ -153,7 +153,7 @@ export const PanelInterpretacion = () => {
         <button
           type="button"
           className={`${claseBoton} ${relojActivo ? claseActivo : ''}`}
-          onClick={transportePlay}
+          onClick={() => transportePlay()}
         >
           ▶ Play
         </button>

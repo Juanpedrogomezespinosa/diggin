@@ -1,0 +1,399 @@
+import { useStore } from '@nanostores/react';
+import { useEffect, useRef, useState, type PointerEvent as EventoPuntero } from 'react';
+import { Ruleta } from '@/componentes/ui/Ruleta';
+import { claseBoton, clasePanel } from '@/componentes/ui/clases';
+import { BANCOS, LIMITES_PAD, nombrePad } from '@/lib/pads/formato';
+import { clavePad } from '@/lib/pads/motorPads';
+import {
+  LARGOS_PATRON,
+  PASOS_POR_PULSO,
+  VELOCIDAD_POR_DEFECTO,
+  patronActivo,
+} from '@/lib/secuenciador/formato';
+import {
+  $bancoVisible,
+  $padElegido,
+  $padsSonando,
+  cambiarPad,
+  muestraVigente,
+  pulsarPad,
+  soltarPad,
+} from '@/stores/pads';
+import { $proyecto } from '@/stores/sampler';
+import {
+  $modoPasos,
+  $paginaPasos,
+  $sonando,
+  alternarSilencio,
+  borrarPatron,
+  cambiarLargo,
+  cambiarVelocidad,
+  cargarKit,
+  clonarPatron,
+  elegirPatron,
+  nuevoPatron,
+  pasoSonando,
+  ponerPaso,
+  vaciarPatron,
+} from '@/stores/secuenciador';
+
+const clasePequeno = `${claseBoton} !px-2 !py-1 !text-xs`;
+const claseActivo = '!border-acento !bg-acento/20';
+const FILAS = Array.from({ length: 16 }, (_, indice) => indice);
+
+/** Recorrido de la ruleta de volumen, en dB: por debajo ya casi no se oye (para eso está el silencio). */
+const VOLUMEN_RULETA = { minimo: -36, maximo: LIMITES_PAD.volumen.maximo } as const;
+
+const textoDb = (db: number): string => `${db > 0 ? '+' : ''}${db.toFixed(1).replace('.', ',')} dB`;
+const textoPan = (pan: number): string =>
+  Math.abs(pan) < 0.01
+    ? 'centro'
+    : `${Math.round(Math.abs(pan) * 100)} % ${pan < 0 ? 'izq.' : 'der.'}`;
+
+/** Paso que suena ahora, refrescado en cada fotograma mientras hay Play. */
+const usePasoSonando = (): number | null => {
+  const sonando = useStore($sonando);
+  const [paso, setPaso] = useState<number | null>(null);
+  useEffect(() => {
+    if (!sonando) {
+      setPaso(null);
+      return;
+    }
+    let fotograma = 0;
+    const refrescar = (): void => {
+      setPaso(pasoSonando());
+      fotograma = requestAnimationFrame(refrescar);
+    };
+    fotograma = requestAnimationFrame(refrescar);
+    return () => cancelAnimationFrame(fotograma);
+  }, [sonando]);
+  return paso;
+};
+
+/** Channel Rack: una fila de pasos por pad del grupo, como en FL Studio. */
+export const RackCanales = () => {
+  const proyecto = useStore($proyecto);
+  const banco = useStore($bancoVisible);
+  const elegido = useStore($padElegido);
+  const sonandoPads = useStore($padsSonando);
+  const modoPasos = useStore($modoPasos);
+  const pagina = useStore($paginaPasos);
+  const pasoActual = usePasoSonando();
+  /** Al pintar arrastrando: poner o quitar pasos. */
+  const pintando = useRef<'poner' | 'quitar' | null>(null);
+
+  useEffect(() => {
+    const terminar = (): void => {
+      pintando.current = null;
+    };
+    window.addEventListener('pointerup', terminar);
+    return () => window.removeEventListener('pointerup', terminar);
+  }, []);
+
+  if (proyecto === null) return null;
+  const config = proyecto.secuenciador;
+  const patron = patronActivo(config, banco);
+  const largo = patron?.largo ?? 16;
+  const patronesGrupo = config.patrones.filter((p) => p.banco === banco);
+  const letra = BANCOS[banco] ?? '?';
+  const columna = pasoActual === null ? null : pasoActual % largo;
+  const filaElegida = elegido.banco === banco ? elegido.indice : null;
+
+  const pintar = (fila: number, paso: number, modo: 'poner' | 'quitar'): void =>
+    ponerPaso(banco, fila, paso, modo === 'poner' ? VELOCIDAD_POR_DEFECTO : 0);
+
+  const alPulsarPaso = (
+    evento: EventoPuntero<HTMLButtonElement>,
+    fila: number,
+    paso: number,
+    velocidad: number,
+  ): void => {
+    if (evento.button === 2) {
+      pintando.current = 'quitar';
+      pintar(fila, paso, 'quitar');
+      return;
+    }
+    if (evento.button !== 0) return;
+    const modo = velocidad > 0 ? 'quitar' : 'poner';
+    pintando.current = modo;
+    // Sin capturar el puntero, para que al arrastrar entren las demás casillas
+    if (evento.currentTarget.hasPointerCapture(evento.pointerId))
+      evento.currentTarget.releasePointerCapture(evento.pointerId);
+    pintar(fila, paso, modo);
+  };
+
+  /** Velocidad del pad elegido: arrastrar en vertical en su barra. */
+  const alVelocidad = (evento: EventoPuntero<HTMLDivElement>, paso: number): void => {
+    if (filaElegida === null || (evento.buttons & 1) === 0) return;
+    const caja = evento.currentTarget.getBoundingClientRect();
+    const altura = 1 - (evento.clientY - caja.top) / caja.height;
+    cambiarVelocidad(banco, filaElegida, paso, Math.round(Math.min(1, altura) * 127));
+  };
+
+  const pasos = Array.from({ length: largo }, (_, paso) => paso);
+  const fondoPaso = (paso: number): string =>
+    Math.floor(paso / PASOS_POR_PULSO) % 2 === 0 ? 'bg-superficie' : 'bg-superficie-alta';
+
+  return (
+    <section aria-labelledby="titulo-rack" className={`${clasePanel} !space-y-3`}>
+      <div className="flex flex-wrap items-center gap-2">
+        <h2 id="titulo-rack" className="text-lg font-semibold">
+          Channel Rack
+        </h2>
+        <div role="tablist" aria-label="Grupos" className="flex">
+          {BANCOS.map((letraGrupo, indice) => (
+            <button
+              key={letraGrupo}
+              type="button"
+              role="tab"
+              aria-selected={banco === indice}
+              onClick={() => $bancoVisible.set(indice)}
+              className={`${claseBoton} !px-3 !py-1 ${indice === 0 ? '!rounded-r-none' : indice === BANCOS.length - 1 ? '-ml-px !rounded-l-none' : '-ml-px !rounded-none'} ${banco === indice ? claseActivo : ''}`}
+            >
+              Grupo {letraGrupo}
+            </button>
+          ))}
+        </div>
+
+        <label className="flex items-center gap-1 text-sm">
+          <span className="text-texto-suave">Patrón</span>
+          <select
+            className="rounded-md border border-borde-fuerte bg-fondo px-2 py-1 text-sm"
+            value={patron?.id ?? ''}
+            onChange={(evento) =>
+              elegirPatron(banco, evento.target.value === '' ? null : evento.target.value)
+            }
+          >
+            <option value="">— Ninguno —</option>
+            {patronesGrupo.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.nombre}
+              </option>
+            ))}
+          </select>
+        </label>
+        <button type="button" className={clasePequeno} onClick={() => nuevoPatron(banco)}>
+          + Nuevo
+        </button>
+        <button
+          type="button"
+          className={clasePequeno}
+          disabled={patron === undefined}
+          onClick={() => clonarPatron(banco)}
+        >
+          Clonar
+        </button>
+        <button
+          type="button"
+          className={clasePequeno}
+          disabled={patron === undefined}
+          onClick={() => vaciarPatron(banco)}
+        >
+          Vaciar
+        </button>
+        <button
+          type="button"
+          className={clasePequeno}
+          disabled={patron === undefined}
+          onClick={() => {
+            if (patron !== undefined && window.confirm(`¿Borrar el patrón ${patron.nombre}?`))
+              borrarPatron(banco);
+          }}
+        >
+          Borrar
+        </button>
+        <label className="flex items-center gap-1 text-sm">
+          <span className="text-texto-suave">Pasos</span>
+          <select
+            className="rounded-md border border-borde-fuerte bg-fondo px-2 py-1 text-sm"
+            value={largo}
+            onChange={(evento) =>
+              cambiarLargo(
+                banco,
+                LARGOS_PATRON.find((l) => l === Number(evento.target.value)) ?? 16,
+              )
+            }
+          >
+            {LARGOS_PATRON.map((l) => (
+              <option key={l} value={l}>
+                {l}
+              </option>
+            ))}
+          </select>
+        </label>
+        <button
+          type="button"
+          className={`${clasePequeno} ml-auto`}
+          onClick={() => cargarKit(banco)}
+          title="Pone 16 sonidos de batería sintetizados en los pads del grupo. ⌘Z lo deshace"
+        >
+          Kit 808/909 en el grupo {letra}
+        </button>
+      </div>
+
+      {modoPasos && (
+        <div className="flex flex-wrap items-center gap-2 rounded-md bg-acento/15 px-3 py-2 text-sm">
+          <span>
+            Modo pasos: los pads ponen y quitan los pasos de{' '}
+            <strong>{nombrePad(elegido.banco, elegido.indice)}</strong>.
+          </span>
+          {largo > 16 &&
+            Array.from({ length: largo / 16 }, (_, indice) => (
+              <button
+                key={indice}
+                type="button"
+                className={`${clasePequeno} ${pagina === indice ? claseActivo : ''}`}
+                onClick={() => $paginaPasos.set(indice)}
+              >
+                {indice * 16 + 1}–{indice * 16 + 16}
+              </button>
+            ))}
+        </div>
+      )}
+
+      <div className="overflow-x-auto pb-1" onContextMenu={(evento) => evento.preventDefault()}>
+        <div className="min-w-max space-y-1">
+          {FILAS.map((fila) => {
+            const pad = proyecto.pads.bancos[banco]?.[fila];
+            if (pad === undefined) return null;
+            const muestra = muestraVigente(proyecto, pad);
+            const silenciado = config.silenciados[banco]?.[fila] === true;
+            const esElegido = filaElegida === fila;
+            const suena = sonandoPads.has(clavePad(banco, fila));
+            const lugar = { banco, indice: fila };
+            return (
+              <div key={fila} className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => alternarSilencio(banco, fila)}
+                  aria-pressed={!silenciado}
+                  aria-label={`${silenciado ? 'Activar' : 'Silenciar'} ${nombrePad(banco, fila)}`}
+                  className={`h-4 w-4 shrink-0 rounded-full border ${silenciado ? 'border-borde-fuerte bg-fondo' : 'border-acento bg-acento'}`}
+                />
+                <Ruleta
+                  etiqueta={`Panorama de ${nombrePad(banco, fila)}`}
+                  valor={pad.pan}
+                  minimo={LIMITES_PAD.pan.minimo}
+                  maximo={LIMITES_PAD.pan.maximo}
+                  porDefecto={0}
+                  bipolar
+                  formatear={textoPan}
+                  alCambiar={(pan) =>
+                    cambiarPad(lugar, (actual) => ({ ...actual, pan: Math.round(pan * 100) / 100 }))
+                  }
+                />
+                <Ruleta
+                  etiqueta={`Volumen de ${nombrePad(banco, fila)}`}
+                  valor={Math.max(VOLUMEN_RULETA.minimo, pad.volumen)}
+                  minimo={VOLUMEN_RULETA.minimo}
+                  maximo={VOLUMEN_RULETA.maximo}
+                  porDefecto={0}
+                  formatear={textoDb}
+                  alCambiar={(volumen) =>
+                    cambiarPad(lugar, (actual) => ({
+                      ...actual,
+                      volumen: Math.round(volumen * 2) / 2,
+                    }))
+                  }
+                />
+                <button
+                  type="button"
+                  onPointerDown={(evento) => {
+                    if (evento.button !== 0) return;
+                    $padElegido.set(lugar);
+                    pulsarPad('secuenciador', lugar, 100);
+                  }}
+                  onPointerUp={() => soltarPad('secuenciador')}
+                  onPointerLeave={() => soltarPad('secuenciador')}
+                  title="Clic: escuchar y elegir el pad (se edita abajo)"
+                  className={`flex h-7 w-44 shrink-0 items-center gap-2 truncate rounded-md border px-2 text-left text-xs ${
+                    esElegido ? 'border-acento bg-acento/20' : 'border-borde-fuerte bg-superficie'
+                  } ${suena ? '!bg-acento/45' : ''} ${muestra === null ? 'text-texto-suave' : ''}`}
+                >
+                  <span className="font-mono text-texto-suave">{nombrePad(banco, fila)}</span>
+                  <span className="truncate">{muestra?.nombre ?? 'vacío'}</span>
+                </button>
+                <div className={`flex gap-0.5 ${silenciado ? 'opacity-40' : ''}`}>
+                  {pasos.map((paso) => {
+                    const velocidad = patron?.pasos[fila]?.[paso] ?? 0;
+                    const activo = velocidad > 0;
+                    const desplazamiento = activo
+                      ? (patron?.desplazamientos[fila]?.[paso] ?? 0)
+                      : 0;
+                    return (
+                      <button
+                        key={paso}
+                        type="button"
+                        aria-label={`${nombrePad(banco, fila)}, paso ${paso + 1}${activo ? `, velocidad ${velocidad}` : ''}`}
+                        aria-pressed={activo}
+                        onPointerDown={(evento) => alPulsarPaso(evento, fila, paso, velocidad)}
+                        onPointerEnter={() => {
+                          if (pintando.current !== null) pintar(fila, paso, pintando.current);
+                        }}
+                        className={`relative h-7 w-6 shrink-0 overflow-hidden rounded-sm border ${
+                          paso % PASOS_POR_PULSO === 0 && paso > 0 ? 'ml-1' : ''
+                        } ${columna === paso ? 'border-acento-claro' : 'border-borde'} ${fondoPaso(paso)}`}
+                      >
+                        {activo && (
+                          <span
+                            className="absolute inset-x-0 bottom-0 bg-acento"
+                            style={{ height: `${Math.max(25, (velocidad / 127) * 100)}%` }}
+                          />
+                        )}
+                        {activo && Math.abs(desplazamiento) >= 0.02 && (
+                          <span
+                            className="absolute inset-y-0 w-0.5 bg-texto"
+                            style={{ left: `${(0.5 + desplazamiento) * 100}%` }}
+                            title={`Fuera de la rejilla: ${Math.round(desplazamiento * 100)} % del paso`}
+                          />
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })}
+
+          {filaElegida !== null && patron !== undefined && (
+            <div className="flex items-end gap-1 pt-2">
+              <span className="w-[16.25rem] shrink-0 pr-2 text-right text-xs text-texto-suave">
+                Velocidad de {nombrePad(banco, filaElegida)}
+              </span>
+              <div className="flex gap-0.5">
+                {pasos.map((paso) => {
+                  const velocidad = patron.pasos[filaElegida]?.[paso] ?? 0;
+                  return (
+                    <div
+                      key={paso}
+                      onPointerDown={(evento) => alVelocidad(evento, paso)}
+                      onPointerMove={(evento) => alVelocidad(evento, paso)}
+                      className={`relative h-14 w-6 shrink-0 rounded-sm bg-fondo ${
+                        paso % PASOS_POR_PULSO === 0 && paso > 0 ? 'ml-1' : ''
+                      } ${velocidad > 0 ? 'cursor-ns-resize' : ''}`}
+                      title={velocidad > 0 ? `Velocidad ${velocidad}` : undefined}
+                    >
+                      {velocidad > 0 && (
+                        <span
+                          className="absolute inset-x-1 bottom-0 rounded-t-sm bg-acento-claro"
+                          style={{ height: `${(velocidad / 127) * 100}%` }}
+                        />
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+
+      <p className="text-xs text-texto-suave">
+        Clic en una casilla: poner o quitar (arrastra para pintar; clic derecho borra) · Barras de
+        abajo: arrastra en vertical para la velocidad del pad elegido · Punto: silenciar el pad ·
+        Ruletas: panorama y volumen (arrastra en vertical, Mayús para afinar, doble clic para el
+        centro) · Espacio: play / stop
+      </p>
+    </section>
+  );
+};

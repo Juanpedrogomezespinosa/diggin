@@ -1,0 +1,62 @@
+---
+import Base from '@/layouts/Base.astro';
+import { Mensaje } from '@/componentes/Mensaje';
+import { CabeceraPads } from '@/componentes/pads/CabeceraPads';
+import { EditorPad } from '@/componentes/pads/EditorPad';
+import { PanelEfectos } from '@/componentes/pads/PanelEfectos';
+import { RejillaPads } from '@/componentes/pads/RejillaPads';
+import { RackCanales } from '@/componentes/secuenciador/RackCanales';
+import { TransporteSecuenciador } from '@/componentes/secuenciador/TransporteSecuenciador';
+
+const claseEnlace =
+  'rounded-md border border-borde-fuerte bg-superficie px-3 py-1.5 text-sm font-medium text-texto transition-colors hover:bg-superficie-alta';
+---
+
+<Base titulo="Diggin' · Secuenciador">
+  <main class="mx-auto max-w-[110rem] space-y-6 px-4 py-8">
+    <header class="flex flex-wrap items-end justify-between gap-3">
+      <div>
+        <h1 class="text-3xl font-bold tracking-tight">
+          Diggin<span class="text-acento">'</span>
+          <span class="font-normal text-texto-suave">· Secuenciador</span>
+        </h1>
+        <p class="mt-1 text-sm text-texto-suave">
+          Patrones de pasos para los 4 grupos de pads, grabación en directo desde la MPD y kit
+          sintetizado.
+        </p>
+      </div>
+      <nav aria-label="Secciones" class="flex gap-2">
+        <a href="/" class={claseEnlace}>
+          ← Generador
+        </a>
+        <a href="/sampler" class={claseEnlace}>
+          Sampler
+        </a>
+        <a href="/pads" class={claseEnlace}>
+          Pads
+        </a>
+        <a href="/editor" class={claseEnlace}>
+          Editor
+        </a>
+      </nav>
+    </header>
+
+    <!-- Estas islas usan el audio y el MIDI del navegador: no se renderizan en el servidor -->
+    <CabeceraPads client:only="react">
+      <p
+        slot="fallback"
+        class="rounded-xl border border-borde bg-panel p-5 text-sm text-texto-suave"
+      >
+        Cargando el secuenciador…
+      </p>
+    </CabeceraPads>
+    <TransporteSecuenciador client:only="react" />
+    <div class="grid gap-6 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+      <RackCanales client:only="react" />
+      <RejillaPads client:only="react" />
+    </div>
+    <EditorPad client:only="react" />
+    <PanelEfectos client:only="react" />
+    <Mensaje client:only="react" />
+  </main>
+</Base>

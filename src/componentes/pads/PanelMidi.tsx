@@ -2,6 +2,7 @@ import { useStore } from '@nanostores/react';
 import { claseBoton, clasePanel } from '@/componentes/ui/clases';
 import { BANCOS, RANURAS_EFECTO } from '@/lib/pads/formato';
 import {
+  ACCIONES,
   ALTERNABLES,
   CICLABLES,
   PASOS_ASISTENTE,
@@ -57,9 +58,16 @@ const GRUPOS_DESTINOS: { titulo: string; destinos: Destino[] }[] = [
       ...CICLABLES.map((que): Destino => ({ tipo: 'ciclar', que })),
       { tipo: 'repeat', propiedad: 'division' },
       { tipo: 'repeat', propiedad: 'swing' },
+      { tipo: 'panico' },
+    ],
+  },
+  {
+    titulo: 'Transporte y secuenciador',
+    destinos: [
       { tipo: 'transporte', accion: 'play' },
       { tipo: 'transporte', accion: 'stop' },
-      { tipo: 'panico' },
+      { tipo: 'transporte', accion: 'grabar' },
+      ...ACCIONES.map((que): Destino => ({ tipo: 'accion', que })),
     ],
   },
 ];

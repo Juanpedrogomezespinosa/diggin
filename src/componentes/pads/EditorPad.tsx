@@ -1,6 +1,7 @@
 import { useStore } from '@nanostores/react';
 import { useState } from 'react';
 import { RecortePad } from '@/componentes/pads/RecortePad';
+import { esAudioKit } from '@/lib/secuenciador/kit';
 import { Deslizador } from '@/componentes/ui/controles';
 import { claseBoton, clasePanel } from '@/componentes/ui/clases';
 import {
@@ -91,6 +92,7 @@ export const EditorPad = () => {
   const pad = proyecto.pads.bancos[lugar.banco]?.[lugar.indice];
   if (pad === undefined) return null;
   const muestra = muestraVigente(proyecto, pad);
+  const esKit = muestra !== null && esAudioKit(muestra.audio);
   const nombre = nombrePad(lugar.banco, lugar.indice);
   const adsrBanco = proyecto.pads.adsrBancos[lugar.banco] ?? null;
   const letraBanco = BANCOS[lugar.banco] ?? '?';
@@ -172,7 +174,11 @@ export const EditorPad = () => {
           }}
         >
           <option value="">
-            {muestra !== null && !muestra.vinculada ? `${muestra.nombre} (desvinculado)` : 'Vacío'}
+            {esKit
+              ? `Kit: ${muestra.nombre}`
+              : muestra !== null && !muestra.vinculada
+                ? `${muestra.nombre} (desvinculado)`
+                : 'Vacío'}
           </option>
           {proyecto.cortes.map((corte) => (
             <option key={corte.id} value={corte.id}>
@@ -180,7 +186,7 @@ export const EditorPad = () => {
             </option>
           ))}
         </select>
-        {muestra !== null && !muestra.vinculada && (
+        {muestra !== null && !muestra.vinculada && !esKit && (
           <span className="block text-xs text-aviso">
             Ese corte ya no está en el sampler: el pad suena con el tramo que se guardó al
             asignarlo.

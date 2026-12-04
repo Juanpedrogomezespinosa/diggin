@@ -1,4 +1,8 @@
 import { crearConfiguracionPads, type ConfiguracionPads } from '@/lib/pads/formato';
+import {
+  crearConfiguracionSecuenciador,
+  type ConfiguracionSecuenciador,
+} from '@/lib/secuenciador/formato';
 
 import type { Filtros } from '@/tipos/filtros';
 
@@ -93,6 +97,8 @@ export type Proyecto = {
   cortes: Corte[];
   /** Los 4 bancos de pads, sus efectos y envolventes (página /pads). */
   pads: ConfiguracionPads;
+  /** Patrones de pasos de cada grupo de pads (página /secuenciador). */
+  secuenciador: ConfiguracionSecuenciador;
   // Reservados para las fases siguientes. En la versión 1 se guardan tal cual.
   patrones: unknown[];
   mezclador: unknown;
@@ -142,6 +148,7 @@ export const crearProyecto = (nombre: string, diggin: DatosDiggin | null = null)
     audios: [],
     cortes: [],
     pads: crearConfiguracionPads(),
+    secuenciador: crearConfiguracionSecuenciador(),
     patrones: [],
     mezclador: null,
     pistas: [],

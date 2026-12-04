@@ -40,11 +40,13 @@ import {
   describirControl,
   describirDestino,
   describirMensaje,
+  esRecMmc,
   interpretarMidi,
   mismoControl,
   padDeNota,
   quitarAsignacion,
   validarMapa,
+  type Accion,
   type Control,
   type Destino,
   type MapaMidi,
@@ -60,6 +62,8 @@ import {
 import { descargarArchivo } from '@/lib/proyecto/archivo';
 import { guardarTraspaso } from '@/lib/proyecto/almacen';
 import type { Proyecto } from '@/lib/proyecto/formato';
+import type { ConfiguracionSecuenciador } from '@/lib/secuenciador/formato';
+import { esAudioKit, sonidoKit } from '@/lib/secuenciador/kit';
 import { mostrarMensaje } from '@/stores/interfaz';
 import {
   $idProyecto,
@@ -67,6 +71,7 @@ import {
   arrancarPads,
   asignarCortesAPads,
   cambiarPads,
+  cambiarSecuenciador,
   guardarAhora,
   sonidoDeTramo,
 } from '@/stores/sampler';
@@ -102,8 +107,9 @@ export const SWING = { minimo: 0.5, maximo: 0.75 } as const;
 
 // --- Proyecto ---
 
+/** Tempo de los pads y del secuenciador: el del secuenciador, si tiene, o el del proyecto. */
 export const bpmDe = (proyecto: Proyecto): number =>
-  proyecto.transformacion.bpmDestino ?? proyecto.tempo.bpm;
+  proyecto.secuenciador.bpm ?? proyecto.transformacion.bpmDestino ?? proyecto.tempo.bpm;
 
 export type MuestraVigente = MuestraPad & { vinculada: boolean };
 
@@ -351,7 +357,10 @@ const sincronizarSonidos = async (proyecto: Proyecto): Promise<void> => {
   }
   $cargandoPads.set(true);
   for (const { clave, muestra, sonido } of pendientes) {
-    const buffer = await sonidoDeTramo(muestra.audio, muestra.inicio, muestra.fin);
+    // El kit sintetizado no pasa por el tempo ni el tono del proyecto
+    const buffer = esAudioKit(muestra.audio)
+      ? await (sonidoKit(muestra.audio)?.catch(() => null) ?? null)
+      : await sonidoDeTramo(muestra.audio, muestra.inicio, muestra.fin);
     if (turno !== turnoCarga) return;
     motor.ponerSonido(clave, buffer);
     if (buffer === null) cargados.delete(clave);
@@ -395,8 +404,9 @@ const actualizarVinculos = (proyecto: Proyecto): void => {
 };
 
 // --- Deshacer ---
-// Se guarda la configuración de los pads antes de cada cambio. Los cambios seguidos (mover
-// un deslizador o un knob de la MPD) cuentan como uno solo.
+// Se guardan los pads y los patrones del secuenciador antes de cada cambio. Los cambios
+// seguidos (mover un deslizador o un knob de la MPD) cuentan como uno solo, y una pasada
+// de grabación del secuenciador, también.
 
 const LIMITE_HISTORIAL = 100;
 const AGRUPAR_MS = 700;
@@ -406,9 +416,14 @@ export const $historialPads = atom<{ deshacer: number; rehacer: number }>({
   rehacer: 0,
 });
 
-let pilaDeshacer: ConfiguracionPads[] = [];
-let pilaRehacer: ConfiguracionPads[] = [];
-let padsAnteriores: ConfiguracionPads | null = null;
+type Instantanea = { pads: ConfiguracionPads; secuenciador: ConfiguracionSecuenciador };
+
+let pilaDeshacer: Instantanea[] = [];
+let pilaRehacer: Instantanea[] = [];
+let anterior: Instantanea | null = null;
+/** Mientras hay un grupo abierto, todos los cambios se deshacen de una vez. */
+let grupoAbierto = false;
+let apuntadoEnGrupo = false;
 let identidadAnterior: string | null = null;
 let ultimoApunte = 0;
 /** Mientras está activo, los cambios no se apuntan (deshacer, rehacer y vínculos). */
@@ -417,38 +432,55 @@ let sinHistorial = false;
 const publicarHistorial = (): void =>
   $historialPads.set({ deshacer: pilaDeshacer.length, rehacer: pilaRehacer.length });
 
+/** Abre o cierra un grupo de cambios que se deshacen juntos (una pasada de grabación). */
+export const agruparHistorial = (activo: boolean): void => {
+  grupoAbierto = activo;
+  apuntadoEnGrupo = false;
+  ultimoApunte = 0;
+};
+
 const apuntarHistorial = (proyecto: Proyecto | null): void => {
   // Otro proyecto: su historial empieza de cero
   const identidad = proyecto === null ? null : `${$idProyecto.get() ?? ''}|${proyecto.creadoEn}`;
   if (identidad !== identidadAnterior) {
     identidadAnterior = identidad;
-    padsAnteriores = proyecto?.pads ?? null;
+    anterior =
+      proyecto === null ? null : { pads: proyecto.pads, secuenciador: proyecto.secuenciador };
     pilaDeshacer = [];
     pilaRehacer = [];
     publicarHistorial();
     return;
   }
-  if (proyecto === null || proyecto.pads === padsAnteriores) return;
-  const previos = padsAnteriores;
-  padsAnteriores = proyecto.pads;
-  if (sinHistorial || previos === null) return;
+  if (
+    proyecto === null ||
+    (proyecto.pads === anterior?.pads && proyecto.secuenciador === anterior.secuenciador)
+  )
+    return;
+  const previo = anterior;
+  anterior = { pads: proyecto.pads, secuenciador: proyecto.secuenciador };
+  if (sinHistorial || previo === null) return;
   const ahora = performance.now();
-  if (ahora - ultimoApunte > AGRUPAR_MS || pilaDeshacer.length === 0) {
-    pilaDeshacer.push(previos);
+  const apuntar = grupoAbierto
+    ? !apuntadoEnGrupo
+    : ahora - ultimoApunte > AGRUPAR_MS || pilaDeshacer.length === 0;
+  if (apuntar) {
+    pilaDeshacer.push(previo);
     if (pilaDeshacer.length > LIMITE_HISTORIAL) pilaDeshacer.shift();
+    apuntadoEnGrupo = true;
   }
   ultimoApunte = ahora;
   pilaRehacer = [];
   publicarHistorial();
 };
 
-const restaurar = (desde: ConfiguracionPads[], hacia: ConfiguracionPads[]): boolean => {
-  const actuales = $proyecto.get()?.pads;
+const restaurar = (desde: Instantanea[], hacia: Instantanea[]): boolean => {
+  const proyecto = $proyecto.get();
   const destino = desde.pop();
-  if (actuales === undefined || destino === undefined) return false;
-  hacia.push(actuales);
+  if (proyecto === null || destino === undefined) return false;
+  hacia.push({ pads: proyecto.pads, secuenciador: proyecto.secuenciador });
   sinHistorial = true;
-  cambiarPads(() => destino);
+  cambiarPads(() => destino.pads);
+  cambiarSecuenciador(() => destino.secuenciador);
   sinHistorial = false;
   ultimoApunte = 0;
   publicarHistorial();
@@ -521,6 +553,53 @@ const momentoPaso = (paso: number): number => {
   return origenRejilla + paso * intervalo + swing;
 };
 
+// --- Enganches para el secuenciador ---
+
+type Interceptor = (fuente: string, lugar: Lugar, velocidad: number) => boolean;
+let interceptor: Interceptor | null = null;
+/** Si devuelve true, el golpe no suena: se lo queda quien lo intercepta. */
+export const interceptarPads = (nuevo: Interceptor | null): void => {
+  interceptor = nuevo;
+};
+
+type OyenteGolpe = (fuente: string, lugar: Lugar, velocidad: number, momento: number) => void;
+const oyentesGolpes = new Set<OyenteGolpe>();
+/** Avisa de cada golpe que suena (para grabarlo en un patrón). */
+export const escucharGolpes = (oyente: OyenteGolpe): void => {
+  oyentesGolpes.add(oyente);
+};
+
+type Programador = (ahora: number, anticipacion: number) => void;
+const programadores = new Set<Programador>();
+/** Se llama en cada vuelta del programador, con el reloj del audio. */
+export const registrarProgramador = (programador: Programador): void => {
+  programadores.add(programador);
+};
+
+type OyenteTransporte = (sonando: boolean, momento: number) => void;
+const oyentesTransporte = new Set<OyenteTransporte>();
+export const escucharTransporte = (oyente: OyenteTransporte): void => {
+  oyentesTransporte.add(oyente);
+};
+
+/**
+ * Golpe programado desde el secuenciador. En "Mientras pulsas" y "Bucle" el pad se suelta
+ * al cabo de `duracion` segundos, como una nota de un paso.
+ */
+export const dispararProgramado = (
+  lugar: Lugar,
+  velocidad: number,
+  cuando: number,
+  duracion: number,
+): void => {
+  const pad = padEn($proyecto.get(), lugar);
+  if (motor === null || pad === undefined) return;
+  motor.disparar({ ...lugar, velocidad, cuando });
+  if (pad.modo !== 'unaVez') motor.soltar(lugar.banco, lugar.indice, cuando + duracion);
+};
+
+export const ahoraAudio = (): number => motor?.ahora() ?? obtenerContexto().currentTime;
+
 const disparar = (pulsado: Pulsado, cuando?: number): void => {
   const { dieciseisNiveles } = $interpretacion.get();
   motor?.disparar({
@@ -538,6 +617,8 @@ export const pulsarPad = (fuente: string, { banco, indice }: Lugar, velocidad: n
   const proyecto = $proyecto.get();
   if (proyecto === null || motor === null) return;
   void obtenerContexto();
+  // El secuenciador puede quedarse el golpe (modo pasos: los pads son los 16 pasos)
+  if (interceptor !== null && interceptor(fuente, { banco, indice }, velocidad)) return;
   $bancoVisible.set(banco);
   if ($eligiendoGrupo.get() && fuente !== 'editor') {
     alternarPadEnGrupo({ banco, indice });
@@ -564,6 +645,7 @@ export const pulsarPad = (fuente: string, { banco, indice }: Lugar, velocidad: n
     paso: 0,
   };
   disparar(pulsado);
+  for (const oyente of oyentesGolpes) oyente(fuente, objetivo, pulsado.velocidad, motor.ahora());
   if (repeat.activo) {
     const ahora = motor.ahora();
     const intervalo = segundosRepeat();
@@ -593,13 +675,15 @@ export const pararTodo = (): void => {
 // --- Programador: Note Repeat y reloj MIDI ---
 
 const INTERVALO_PROGRAMADOR_MS = 20;
+/** Margen al dar Play, para que el primer paso no llegue tarde. */
+const RETRASO_ARRANQUE = 0.05;
 const ANTICIPACION = 0.1;
 
 const programar = (): void => {
   if (motor === null) return;
   const ahora = motor.ahora();
   if ($interpretacion.get().repeat.activo) {
-    for (const pulsado of pulsados.values()) {
+    for (const [fuente, pulsado] of pulsados) {
       let momento = momentoPaso(pulsado.paso);
       // Si el hilo se ha atascado, no se dispara todo lo atrasado de golpe
       if (momento < ahora - 0.05) {
@@ -608,12 +692,16 @@ const programar = (): void => {
       }
       while (momento < ahora + ANTICIPACION) {
         disparar(pulsado, momento);
+        // Los golpes del Note Repeat también se graban en el secuenciador
+        for (const oyente of oyentesGolpes)
+          oyente(fuente, pulsado.objetivo, pulsado.velocidad, momento);
         pulsado.paso += 1;
         momento = momentoPaso(pulsado.paso);
       }
     }
   }
   programarReloj();
+  for (const programador of programadores) programador(ahora, ANTICIPACION);
 };
 
 export const cambiarInterpretacion = (cambio: (actual: Interpretacion) => Interpretacion): void => {
@@ -747,9 +835,17 @@ const programarReloj = (): void => {
   }
 };
 
-/** Play: arranca el reloj MIDI (para el Note Repeat de la MPD) y la rejilla del repeat. */
-export const transportePlay = (): void => {
-  origenRejilla = motor?.ahora() ?? 0;
+/** true entre Play y Stop. */
+export const $transporteEnMarcha = atom(false);
+
+/**
+ * Play: arranca el reloj MIDI (para el Note Repeat de la MPD), la rejilla del repeat y el
+ * secuenciador. `retraso` deja sitio a una precuenta.
+ */
+export const transportePlay = (retraso: number = RETRASO_ARRANQUE): void => {
+  origenRejilla = (motor?.ahora() ?? 0) + retraso;
+  $transporteEnMarcha.set(true);
+  for (const oyente of oyentesTransporte) oyente(true, origenRejilla);
   const salida = salidaReloj();
   if (salida !== null) {
     salida.send([0xfa]);
@@ -761,6 +857,8 @@ export const transportePlay = (): void => {
 };
 
 export const transporteStop = (): void => {
+  $transporteEnMarcha.set(false);
+  for (const oyente of oyentesTransporte) oyente(false, motor?.ahora() ?? 0);
   pararTodo();
   if ($relojActivo.get()) salidaReloj()?.send([0xfc]);
   $relojActivo.set(false);
@@ -769,6 +867,44 @@ export const transporteStop = (): void => {
 export const alternarReloj = (): void => {
   if ($relojActivo.get()) transporteStop();
   else transportePlay();
+};
+
+// --- Botones de la MPD: Play, Stop, Rec y acciones ---
+// Cada página decide qué hace Rec (en /pads, resamplear; en /secuenciador, grabar el
+// patrón) y las acciones del secuenciador.
+
+type ManejadorBoton = () => void;
+let manejadorPlay: ManejadorBoton | null = null;
+const manejadoresAccion = new Map<Accion | 'grabar', ManejadorBoton>();
+
+/** Lo que hacen Play y Rec en esta página, y las acciones asignables. */
+export const registrarBotones = (botones: {
+  play?: ManejadorBoton;
+  grabar?: ManejadorBoton;
+  acciones?: Partial<Record<Accion, ManejadorBoton>>;
+}): void => {
+  if (botones.play !== undefined) manejadorPlay = botones.play;
+  if (botones.grabar !== undefined) manejadoresAccion.set('grabar', botones.grabar);
+  for (const [que, manejador] of Object.entries(botones.acciones ?? {}) as [
+    Accion,
+    ManejadorBoton,
+  ][])
+    manejadoresAccion.set(que, manejador);
+};
+
+/** Play de la MPD: si ya está en marcha, no vuelve a empezar. */
+const pulsarPlay = (): void => {
+  if (manejadorPlay !== null) manejadorPlay();
+  else if (!$transporteEnMarcha.get()) transportePlay();
+};
+
+const ejecutarAccion = (que: Accion | 'grabar'): void => {
+  const manejador = manejadoresAccion.get(que);
+  if (manejador !== undefined) manejador();
+  else if (que === 'grabar') alternarResampleo();
+  else if (que === 'deshacer') deshacerPads();
+  else if (que === 'rehacer') rehacerPads();
+  else mostrarMensaje('Esa acción es del secuenciador: ábrelo en /secuenciador');
 };
 
 // --- Recibir ---
@@ -913,7 +1049,16 @@ const aplicarDestino = (
       }));
       return;
     case 'transporte':
-      boton(destino.accion === 'play' ? transportePlay : transporteStop);
+      boton(
+        destino.accion === 'play'
+          ? pulsarPlay
+          : destino.accion === 'stop'
+            ? transporteStop
+            : () => ejecutarAccion('grabar'),
+      );
+      return;
+    case 'accion':
+      boton(() => ejecutarAccion(destino.que));
       return;
     case 'panico':
       boton(pararTodo);
@@ -990,16 +1135,16 @@ const recibirMidi = (datos: Uint8Array, dispositivo: string): void => {
     mensaje.tipo === 'continuar' ||
     (mensaje.tipo === 'mmc' && (mensaje.numero === MMC.play || mensaje.numero === MMC.playDiferido))
   ) {
-    transportePlay();
+    pulsarPlay();
     return;
   }
   if (mensaje.tipo === 'parada' || (mensaje.tipo === 'mmc' && mensaje.numero === MMC.parar)) {
     transporteStop();
     return;
   }
-  // Rec de la MPD en modo MMC: grabar o parar el resampleo
-  if (mensaje.tipo === 'mmc' && mensaje.numero === MMC.grabar) {
-    alternarResampleo();
+  // Rec de la MPD en modo MMC: lo que haga Rec en esta página
+  if (mensaje.tipo === 'mmc' && esRecMmc(mensaje.numero)) {
+    ejecutarAccion('grabar');
     return;
   }
 
