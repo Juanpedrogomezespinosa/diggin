@@ -61,6 +61,10 @@ const validarNota = (valor: unknown): Nota | null => {
     duracion: limitar(valor['duracion'], DURACION_MINIMA, PASOS_MAXIMOS, 1),
     tono: Math.round(limitar(valor['tono'], TONO_NOTA.minimo, TONO_NOTA.maximo, 0)),
     velocidad: Math.round(limitar(valor['velocidad'], 1, 127, VELOCIDAD_POR_DEFECTO)),
+    probabilidad: Math.round(limitar(valor['probabilidad'], 1, 100, 100)),
+    ratchet: Math.round(limitar(valor['ratchet'], 1, 8, 1)),
+    paneo: limitar(valor['paneo'], -1, 1, 0),
+    brillo: limitar(valor['brillo'], 0, 1, 1),
   };
 };
 
@@ -90,6 +94,10 @@ const notasDeTabla = (pasos: unknown, desplazamientos: unknown): Nota[] => {
         duracion: 1,
         tono: 0,
         velocidad: v,
+        probabilidad: 100,
+        ratchet: 1,
+        paneo: 0,
+        brillo: 1,
       });
     });
   });

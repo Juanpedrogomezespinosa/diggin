@@ -2,13 +2,25 @@ import { useStore } from '@nanostores/react';
 import { useEffect, useRef, useState, type PointerEvent as EventoPuntero } from 'react';
 import { Ruleta } from '@/componentes/ui/Ruleta';
 import { claseBoton, clasePanel } from '@/componentes/ui/clases';
-import { BANCOS, LIMITES_PAD, nombrePad } from '@/lib/pads/formato';
+import {
+  BANCOS,
+  BUSES,
+  LIMITES_PAD,
+  RECORTE_MINIMO,
+  nombrePad,
+  type Bus,
+} from '@/lib/pads/formato';
 import { clavePad } from '@/lib/pads/motorPads';
 import {
   LARGOS_PATRON,
+  PARAMETROS_NOTA,
   PASOS_POR_PULSO,
+  fraccionParametro,
+  parametroDeFraccion,
   pasoDeNota,
   patronActivo,
+  textoParametro,
+  type IdParametroNota,
   type Nota,
 } from '@/lib/secuenciador/formato';
 import {
@@ -16,6 +28,7 @@ import {
   $padElegido,
   $padsSonando,
   cambiarPad,
+  cambiarRecorte,
   muestraVigente,
   pulsarPad,
   soltarPad,
@@ -28,7 +41,9 @@ import {
   alternarSilencio,
   borrarPatron,
   cambiarLargo,
-  cambiarVelocidadCasilla,
+  cambiarParametroCasilla,
+  alternarSolo,
+  $solos,
   cargarKit,
   clonarPatron,
   elegirPatron,
@@ -41,6 +56,10 @@ import {
 const clasePequeno = `${claseBoton} !px-2 !py-1 !text-xs`;
 const claseActivo = '!border-acento !bg-acento/20';
 const FILAS = Array.from({ length: 16 }, (_, indice) => indice);
+
+/** Ancho de la cabecera de cada fila (punto, solo, ruletas, bus y nombre). */
+const ANCHO_CABECERA = '24rem';
+const TEXTO_BUS: Record<Bus, string> = { ninguno: 'Máster', bus1: 'Bus 1', bus2: 'Bus 2' };
 
 /** Recorrido de la ruleta de volumen, en dB: por debajo ya casi no se oye (para eso está el silencio). */
 const VOLUMEN_RULETA = { minimo: -36, maximo: LIMITES_PAD.volumen.maximo } as const;
@@ -80,6 +99,8 @@ export const RackCanales = () => {
   const modoPasos = useStore($modoPasos);
   const pagina = useStore($paginaPasos);
   const pasoActual = usePasoSonando();
+  const solos = useStore($solos);
+  const [parametro, setParametro] = useState<IdParametroNota>('velocidad');
   /** Al pintar arrastrando: poner o quitar pasos. */
   const pintando = useRef<'poner' | 'quitar' | null>(null);
 
@@ -135,13 +156,20 @@ export const RackCanales = () => {
     pintar(fila, paso, modo);
   };
 
-  /** Velocidad del pad elegido: arrastrar en vertical en su barra. */
-  const alVelocidad = (evento: EventoPuntero<HTMLDivElement>, paso: number): void => {
+  /** Carril del pad elegido: arrastrar en vertical cambia el parámetro elegido de su paso. */
+  const alParametro = (evento: EventoPuntero<HTMLDivElement>, paso: number): void => {
     if (filaElegida === null || (evento.buttons & 1) === 0) return;
     const caja = evento.currentTarget.getBoundingClientRect();
     const altura = 1 - (evento.clientY - caja.top) / caja.height;
-    cambiarVelocidadCasilla(banco, filaElegida, paso, Math.round(Math.min(1, altura) * 127));
+    cambiarParametroCasilla(
+      banco,
+      filaElegida,
+      paso,
+      parametro,
+      parametroDeFraccion(parametro, altura),
+    );
   };
+  const datosParametro = PARAMETROS_NOTA.find((p) => p.id === parametro) ?? PARAMETROS_NOTA[0];
 
   const pasos = Array.from({ length: largo }, (_, paso) => paso);
   const casillasElegida = filaElegida === null ? null : casillasDe(filaElegida);
@@ -276,59 +304,133 @@ export const RackCanales = () => {
             const suena = sonandoPads.has(clavePad(banco, fila));
             const lugar = { banco, indice: fila };
             const casillas = casillasDe(fila);
+            const conSolo = solos.has(clavePad(banco, fila));
+            // Con algún solo puesto, los pads sin solo se ven apagados
+            const apagadoPorSolo = solos.size > 0 && !conSolo;
             return (
               <div key={fila} className="flex items-center gap-1">
-                <button
-                  type="button"
-                  onClick={() => alternarSilencio(banco, fila)}
-                  aria-pressed={!silenciado}
-                  aria-label={`${silenciado ? 'Activar' : 'Silenciar'} ${nombrePad(banco, fila)}`}
-                  className={`h-4 w-4 shrink-0 rounded-full border ${silenciado ? 'border-borde-fuerte bg-fondo' : 'border-acento bg-acento'}`}
-                />
-                <Ruleta
-                  etiqueta={`Panorama de ${nombrePad(banco, fila)}`}
-                  valor={pad.pan}
-                  minimo={LIMITES_PAD.pan.minimo}
-                  maximo={LIMITES_PAD.pan.maximo}
-                  porDefecto={0}
-                  bipolar
-                  formatear={textoPan}
-                  alCambiar={(pan) =>
-                    cambiarPad(lugar, (actual) => ({ ...actual, pan: Math.round(pan * 100) / 100 }))
-                  }
-                />
-                <Ruleta
-                  etiqueta={`Volumen de ${nombrePad(banco, fila)}`}
-                  valor={Math.max(VOLUMEN_RULETA.minimo, pad.volumen)}
-                  minimo={VOLUMEN_RULETA.minimo}
-                  maximo={VOLUMEN_RULETA.maximo}
-                  porDefecto={0}
-                  formatear={textoDb}
-                  alCambiar={(volumen) =>
-                    cambiarPad(lugar, (actual) => ({
-                      ...actual,
-                      volumen: Math.round(volumen * 2) / 2,
-                    }))
-                  }
-                />
-                <button
-                  type="button"
-                  onPointerDown={(evento) => {
-                    if (evento.button !== 0) return;
-                    $padElegido.set(lugar);
-                    pulsarPad('secuenciador', lugar, 100);
-                  }}
-                  onPointerUp={() => soltarPad('secuenciador')}
-                  onPointerLeave={() => soltarPad('secuenciador')}
-                  title="Clic: escuchar y elegir el pad (se edita abajo)"
-                  className={`flex h-7 w-44 shrink-0 items-center gap-2 truncate rounded-md border px-2 text-left text-xs ${
-                    esElegido ? 'border-acento bg-acento/20' : 'border-borde-fuerte bg-superficie'
-                  } ${suena ? '!bg-acento/45' : ''} ${muestra === null ? 'text-texto-suave' : ''}`}
-                >
-                  <span className="font-mono text-texto-suave">{nombrePad(banco, fila)}</span>
-                  <span className="truncate">{muestra?.nombre ?? 'vacío'}</span>
-                </button>
-                <div className={`flex gap-0.5 ${silenciado ? 'opacity-40' : ''}`}>
+                <div className="flex shrink-0 items-center gap-1" style={{ width: ANCHO_CABECERA }}>
+                  <button
+                    type="button"
+                    onClick={() => alternarSilencio(banco, fila)}
+                    aria-pressed={!silenciado}
+                    aria-label={`${silenciado ? 'Activar' : 'Silenciar'} ${nombrePad(banco, fila)}`}
+                    className={`h-4 w-4 shrink-0 rounded-full border ${silenciado ? 'border-borde-fuerte bg-fondo' : 'border-acento bg-acento'}`}
+                  />
+                  <button
+                    type="button"
+                    onClick={(evento) =>
+                      alternarSolo(banco, fila, !(evento.metaKey || evento.ctrlKey))
+                    }
+                    aria-pressed={conSolo}
+                    aria-label={`Solo de ${nombrePad(banco, fila)}`}
+                    title="Solo: en los patrones solo suenan los pads con solo. ⌘ + clic suma varios"
+                    className={`h-5 w-5 shrink-0 rounded-sm border font-mono text-[10px] leading-none ${
+                      conSolo
+                        ? 'border-amber-400 bg-amber-400 text-fondo'
+                        : 'border-borde-fuerte text-texto-suave hover:text-texto'
+                    }`}
+                  >
+                    S
+                  </button>
+                  <Ruleta
+                    etiqueta={`Panorama de ${nombrePad(banco, fila)}`}
+                    valor={pad.pan}
+                    minimo={LIMITES_PAD.pan.minimo}
+                    maximo={LIMITES_PAD.pan.maximo}
+                    porDefecto={0}
+                    bipolar
+                    formatear={textoPan}
+                    alCambiar={(pan) =>
+                      cambiarPad(lugar, (actual) => ({
+                        ...actual,
+                        pan: Math.round(pan * 100) / 100,
+                      }))
+                    }
+                  />
+                  <Ruleta
+                    etiqueta={`Volumen de ${nombrePad(banco, fila)}`}
+                    valor={Math.max(VOLUMEN_RULETA.minimo, pad.volumen)}
+                    minimo={VOLUMEN_RULETA.minimo}
+                    maximo={VOLUMEN_RULETA.maximo}
+                    porDefecto={0}
+                    formatear={textoDb}
+                    alCambiar={(volumen) =>
+                      cambiarPad(lugar, (actual) => ({
+                        ...actual,
+                        volumen: Math.round(volumen * 2) / 2,
+                      }))
+                    }
+                  />
+                  <Ruleta
+                    etiqueta={`Tono de ${nombrePad(banco, fila)}`}
+                    valor={pad.semitonos}
+                    minimo={LIMITES_PAD.semitonos.minimo}
+                    maximo={LIMITES_PAD.semitonos.maximo}
+                    porDefecto={0}
+                    bipolar
+                    formatear={(v) => `${v > 0 ? '+' : ''}${Math.round(v)} st`}
+                    alCambiar={(semitonos) =>
+                      cambiarPad(lugar, (actual) => ({
+                        ...actual,
+                        semitonos: Math.round(semitonos),
+                      }))
+                    }
+                  />
+                  <Ruleta
+                    etiqueta={`Largo de ${nombrePad(banco, fila)}`}
+                    valor={pad.recorte.fin}
+                    minimo={0.02}
+                    maximo={1}
+                    porDefecto={1}
+                    formatear={(v) => `suena el ${Math.round(v * 100)} %`}
+                    alCambiar={(fin) =>
+                      cambiarRecorte(lugar, {
+                        inicio: pad.recorte.inicio,
+                        fin: Math.max(
+                          pad.recorte.inicio + RECORTE_MINIMO,
+                          Math.round(fin * 1000) / 1000,
+                        ),
+                      })
+                    }
+                  />
+                  <select
+                    className="h-6 w-16 shrink-0 rounded-sm border border-borde-fuerte bg-fondo px-0.5 text-[10px]"
+                    value={pad.bus}
+                    onChange={(evento) =>
+                      cambiarPad(lugar, (actual) => ({
+                        ...actual,
+                        bus: BUSES.find((b) => b === evento.target.value) ?? actual.bus,
+                      }))
+                    }
+                    aria-label={`Salida de ${nombrePad(banco, fila)}`}
+                    title="Por dónde sale: directo al máster o por un bus con sus efectos"
+                  >
+                    {BUSES.map((bus) => (
+                      <option key={bus} value={bus}>
+                        {TEXTO_BUS[bus]}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    onPointerDown={(evento) => {
+                      if (evento.button !== 0) return;
+                      $padElegido.set(lugar);
+                      pulsarPad('secuenciador', lugar, 100);
+                    }}
+                    onPointerUp={() => soltarPad('secuenciador')}
+                    onPointerLeave={() => soltarPad('secuenciador')}
+                    title="Clic: escuchar y elegir el pad (se edita abajo)"
+                    className={`flex h-7 min-w-0 flex-1 items-center gap-2 truncate rounded-md border px-2 text-left text-xs ${
+                      esElegido ? 'border-acento bg-acento/20' : 'border-borde-fuerte bg-superficie'
+                    } ${suena ? '!bg-acento/45' : ''} ${muestra === null ? 'text-texto-suave' : ''}`}
+                  >
+                    <span className="font-mono text-texto-suave">{nombrePad(banco, fila)}</span>
+                    <span className="truncate">{muestra?.nombre ?? 'vacío'}</span>
+                  </button>
+                </div>
+                <div className={`flex gap-0.5 ${silenciado || apagadoPorSolo ? 'opacity-40' : ''}`}>
                   {pasos.map((paso) => {
                     const notas = casillas.get(paso) ?? [];
                     const primera = notas[0];
@@ -342,6 +444,21 @@ export const RackCanales = () => {
                         key={paso}
                         type="button"
                         aria-label={`${nombrePad(banco, fila)}, paso ${paso + 1}${activo ? `, velocidad ${velocidad}` : ''}`}
+                        title={
+                          activo
+                            ? [
+                                textoParametro('velocidad', primera.velocidad),
+                                primera.probabilidad < 100
+                                  ? textoParametro('probabilidad', primera.probabilidad)
+                                  : '',
+                                primera.ratchet > 1
+                                  ? textoParametro('ratchet', primera.ratchet)
+                                  : '',
+                              ]
+                                .filter((t) => t !== '')
+                                .join(' · ')
+                            : undefined
+                        }
                         aria-pressed={activo}
                         onPointerDown={(evento) => alPulsarPaso(evento, fila, paso, velocidad)}
                         onPointerEnter={() => {
@@ -353,9 +470,22 @@ export const RackCanales = () => {
                       >
                         {activo && (
                           <span
-                            className="absolute inset-x-0 bottom-0 bg-acento"
+                            className={`absolute inset-x-0 bottom-0 bg-acento ${primera.probabilidad < 100 ? 'opacity-50' : ''}`}
                             style={{ height: `${Math.max(25, (velocidad / 127) * 100)}%` }}
                           />
+                        )}
+                        {activo &&
+                          Array.from({ length: primera.ratchet - 1 }, (_, k) => (
+                            <span
+                              key={k}
+                              className="absolute inset-y-1 w-px bg-fondo"
+                              style={{ left: `${((k + 1) / primera.ratchet) * 100}%` }}
+                            />
+                          ))}
+                        {activo && primera.probabilidad < 100 && (
+                          <span className="absolute top-0 left-0.5 font-mono text-[8px] leading-tight text-texto">
+                            {primera.probabilidad}
+                          </span>
                         )}
                         {especial && (
                           <span
@@ -380,27 +510,80 @@ export const RackCanales = () => {
 
           {filaElegida !== null && patron !== undefined && casillasElegida !== null && (
             <div className="flex items-end gap-1 pt-2">
-              <span className="w-[16.25rem] shrink-0 pr-2 text-right text-xs text-texto-suave">
-                Velocidad de {nombrePad(banco, filaElegida)}
-              </span>
+              <div
+                className="flex shrink-0 flex-col items-end gap-1 pr-2 text-xs"
+                style={{ width: ANCHO_CABECERA }}
+              >
+                <span className="text-texto-suave">
+                  {datosParametro.nombre} de {nombrePad(banco, filaElegida)}
+                </span>
+                <div
+                  role="group"
+                  aria-label="Parámetro del carril"
+                  className="flex flex-wrap justify-end gap-0.5"
+                >
+                  {PARAMETROS_NOTA.map((p) => (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => setParametro(p.id)}
+                      aria-pressed={parametro === p.id}
+                      className={`rounded-sm border px-2 py-1 text-xs ${
+                        parametro === p.id
+                          ? 'border-acento bg-acento/25'
+                          : 'border-borde-fuerte text-texto-suave hover:text-texto'
+                      }`}
+                    >
+                      {p.nombre}
+                    </button>
+                  ))}
+                </div>
+              </div>
               <div className="flex gap-0.5">
                 {pasos.map((paso) => {
-                  const velocidad = casillasElegida.get(paso)?.[0]?.velocidad ?? 0;
+                  const nota = casillasElegida.get(paso)?.[0];
+                  const f = nota === undefined ? 0 : fraccionParametro(parametro, nota[parametro]);
                   return (
                     <div
                       key={paso}
-                      onPointerDown={(evento) => alVelocidad(evento, paso)}
-                      onPointerMove={(evento) => alVelocidad(evento, paso)}
-                      className={`relative h-14 w-6 shrink-0 rounded-sm bg-fondo ${
+                      onPointerDown={(evento) => alParametro(evento, paso)}
+                      onPointerMove={(evento) => alParametro(evento, paso)}
+                      onDoubleClick={() =>
+                        cambiarParametroCasilla(
+                          banco,
+                          filaElegida,
+                          paso,
+                          parametro,
+                          datosParametro.porDefecto,
+                        )
+                      }
+                      className={`relative h-24 w-6 shrink-0 rounded-sm bg-fondo ${
                         paso % PASOS_POR_PULSO === 0 && paso > 0 ? 'ml-1' : ''
-                      } ${velocidad > 0 ? 'cursor-ns-resize' : ''}`}
-                      title={velocidad > 0 ? `Velocidad ${velocidad}` : undefined}
+                      } ${nota !== undefined ? 'cursor-ns-resize' : ''}`}
+                      title={
+                        nota === undefined ? undefined : textoParametro(parametro, nota[parametro])
+                      }
                     >
-                      {velocidad > 0 && (
+                      {datosParametro.bipolar && (
+                        <span className="pointer-events-none absolute inset-x-0 top-1/2 h-px bg-borde-fuerte" />
+                      )}
+                      {nota !== undefined && (
                         <span
-                          className="absolute inset-x-1 bottom-0 rounded-t-sm bg-acento-claro"
-                          style={{ height: `${(velocidad / 127) * 100}%` }}
+                          className="absolute inset-x-1 rounded-sm bg-acento-claro"
+                          style={
+                            datosParametro.bipolar
+                              ? {
+                                  bottom: `${Math.min(f, 0.5) * 100}%`,
+                                  height: `${Math.max(3, Math.abs(f - 0.5) * 100)}%`,
+                                }
+                              : { bottom: 0, height: `${Math.max(4, f * 100)}%` }
+                          }
                         />
+                      )}
+                      {nota !== undefined && parametro === 'ratchet' && nota.ratchet > 1 && (
+                        <span className="pointer-events-none absolute inset-x-0 top-0 text-center font-mono text-[9px]">
+                          ×{nota.ratchet}
+                        </span>
                       )}
                     </div>
                   );
@@ -412,10 +595,11 @@ export const RackCanales = () => {
       </div>
 
       <p className="text-xs text-texto-suave">
-        Clic en una casilla: poner o quitar (arrastra para pintar; clic derecho borra) · Barras de
-        abajo: arrastra en vertical para la velocidad del pad elegido · Punto: silenciar el pad ·
-        Ruletas: panorama y volumen (arrastra en vertical, Mayús para afinar, doble clic para el
-        centro) · Espacio: play / stop
+        Clic en una casilla: poner o quitar (arrastra para pintar; clic derecho borra) · Carril de
+        abajo: velocidad, probabilidad, ratchet, paneo o filtro de cada paso del pad elegido
+        (arrastra en vertical; doble clic, por defecto) · Punto: silenciar · S: solo (⌘ + clic suma
+        varios) · Ruletas: panorama, volumen, tono y largo (Mayús para afinar, doble clic para el
+        valor de origen) · Salida: máster o bus · Espacio: play / stop
       </p>
     </section>
   );

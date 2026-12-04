@@ -675,7 +675,11 @@ export const dispararProgramado = (
   velocidad: number,
   cuando: number,
   duracion: number,
-  semitonos = 0,
+  {
+    semitonos = 0,
+    pan = 0,
+    brillo = 1,
+  }: { semitonos?: number; pan?: number; brillo?: number } = {},
 ): void => {
   const pad = padEn($proyecto.get(), lugar);
   if (motor === null || pad === undefined) return;
@@ -683,7 +687,11 @@ export const dispararProgramado = (
     ...lugar,
     velocidad,
     cuando,
-    ...(semitonos === 0 ? {} : { variacion: { semitonos } }),
+    variacion: {
+      ...(semitonos === 0 ? {} : { semitonos }),
+      ...(pan === 0 ? {} : { pan }),
+      ...(brillo >= 0.999 ? {} : { brillo }),
+    },
   });
   if (id >= 0 && pad.modo !== 'unaVez') motor.soltarVoz(id, cuando + duracion);
 };

@@ -18,14 +18,18 @@ import {
   notasPorPaso,
   patronActivo,
   siguienteNombrePatron,
+  limitarParametro,
   type ConfiguracionSecuenciador,
   type Cuantizacion,
+  type DatosNota,
+  type IdParametroNota,
   type LargoPatron,
   type Nota,
   type Patron,
 } from '@/lib/secuenciador/formato';
 import { PREFIJO_KIT, SONIDOS_KIT, duracionKit } from '@/lib/secuenciador/kit';
 import { crearReloj } from '@/lib/secuenciador/reloj';
+import { clavePad } from '@/lib/pads/motorPads';
 import type { Proyecto } from '@/lib/proyecto/formato';
 import { mostrarMensaje } from '@/stores/interfaz';
 import {
@@ -169,7 +173,11 @@ const limitarNota = (nota: Nota): Nota => ({
   inicio: Math.min(PASOS_MAXIMOS - DURACION_MINIMA, Math.max(-0.5, nota.inicio)),
   duracion: Math.min(PASOS_MAXIMOS, Math.max(DURACION_MINIMA, nota.duracion)),
   tono: Math.round(Math.min(TONO_NOTA.maximo, Math.max(TONO_NOTA.minimo, nota.tono))),
-  velocidad: Math.round(Math.min(127, Math.max(1, nota.velocidad))),
+  velocidad: limitarParametro('velocidad', nota.velocidad),
+  probabilidad: limitarParametro('probabilidad', nota.probabilidad),
+  ratchet: limitarParametro('ratchet', nota.ratchet),
+  paneo: limitarParametro('paneo', nota.paneo),
+  brillo: limitarParametro('brillo', nota.brillo),
 });
 
 const cambiarNotas = (banco: number, cambio: (notas: Nota[]) => Nota[]): void => {
@@ -179,16 +187,30 @@ const cambiarNotas = (banco: number, cambio: (notas: Nota[]) => Nota[]): void =>
 };
 
 /** Añade una nota al patrón activo del grupo y devuelve su id. */
-export const anadirNota = (banco: number, datos: Omit<Nota, 'id'>): string => {
+export const anadirNota = (banco: number, datos: DatosNota): string => {
   const nota = limitarNota(crearNota(datos));
   cambiarNotas(banco, (notas) => [...notas, nota]);
   return nota.id;
 };
 
 /** Añade varias notas de una vez (un acorde, lo pegado): un solo paso de deshacer. */
-export const anadirNotas = (banco: number, datos: readonly Omit<Nota, 'id'>[]): string[] => {
+export const anadirNotas = (banco: number, datos: readonly DatosNota[]): string[] => {
   const nuevas = datos.map((dato) => limitarNota(crearNota(dato)));
   cambiarNotas(banco, (notas) => [...notas, ...nuevas]);
+  return nuevas.map((nota) => nota.id);
+};
+
+/**
+ * Quita unas notas y pone otras en un solo cambio (lo que hacen los generadores del piano
+ * roll): un solo paso de deshacer. Devuelve los ids de las nuevas.
+ */
+export const sustituirNotas = (
+  banco: number,
+  quitar: ReadonlySet<string>,
+  datos: readonly DatosNota[],
+): string[] => {
+  const nuevas = datos.map((dato) => limitarNota(crearNota(dato)));
+  cambiarNotas(banco, (notas) => [...notas.filter((nota) => !quitar.has(nota.id)), ...nuevas]);
   return nuevas.map((nota) => nota.id);
 };
 
@@ -233,20 +255,39 @@ export const ponerCasilla = (banco: number, fila: number, paso: number, poner: b
 };
 
 /** Cambia la velocidad de las notas de una casilla, sin moverlas. */
-export const cambiarVelocidadCasilla = (
+/** Cambia un parámetro (velocidad, probabilidad, ratchet…) de las notas de una casilla. */
+export const cambiarParametroCasilla = (
   banco: number,
   fila: number,
   paso: number,
-  velocidad: number,
+  parametro: IdParametroNota,
+  valor: number,
 ): void => {
   const patron = asegurarPatron(banco);
   if (patron === null) return;
   const ids = new Set(notasEnCasilla(patron, fila, paso).map((nota) => nota.id));
   if (ids.size === 0) return;
-  const valor = Math.round(Math.min(127, Math.max(1, velocidad)));
+  const limitado = limitarParametro(parametro, valor);
   cambiarNotas(banco, (notas) =>
-    notas.map((nota) => (ids.has(nota.id) ? { ...nota, velocidad: valor } : nota)),
+    notas.map((nota) => (ids.has(nota.id) ? { ...nota, [parametro]: limitado } : nota)),
   );
+};
+
+// --- Solo (como en FL: solo suenan los pads con solo; no se guarda en el proyecto) ---
+
+export const $solos = atom<ReadonlySet<string>>(new Set());
+
+/** Solo de un pad; con `exclusivo`, quita los demás solos (clic normal en FL). */
+export const alternarSolo = (banco: number, fila: number, exclusivo = false): void => {
+  const clave = clavePad(banco, fila);
+  const actual = $solos.get();
+  if (actual.has(clave)) {
+    const nuevos = new Set(actual);
+    nuevos.delete(clave);
+    $solos.set(exclusivo ? new Set() : nuevos);
+  } else {
+    $solos.set(exclusivo ? new Set([clave]) : new Set([...actual, clave]));
+  }
 };
 
 export const alternarSilencio = (banco: number, fila: number): void =>
@@ -405,17 +446,27 @@ const programar = (ahora: number, anticipacion: number): void => {
       if (patron === undefined) return;
       const notas = notasPorPaso(patron).get(paso % patron.largo);
       if (notas === undefined) return;
+      const solos = $solos.get();
       for (const nota of notas) {
         if (config.silenciados[banco]?.[nota.fila] === true) continue;
+        if (solos.size > 0 && !solos.has(clavePad(banco, nota.fila))) continue;
         if (recienGrabadas.delete(nota.id)) continue;
+        // Probabilidad: en cada vuelta se decide si suena
+        if (nota.probabilidad < 100 && Math.random() * 100 >= nota.probabilidad) continue;
         const desplazamiento = nota.inicio - Math.round(nota.inicio);
-        dispararProgramado(
-          { banco, indice: nota.fila },
-          nota.velocidad,
-          momento + desplazamiento * duracion,
-          nota.duracion * duracion,
-          nota.tono,
-        );
+        const inicio = momento + desplazamiento * duracion;
+        // Ratchet: la nota se reparte en golpes iguales (redobles, rolls de charles)
+        const golpes = Math.max(1, nota.ratchet);
+        const largoGolpe = (nota.duracion * duracion) / golpes;
+        for (let golpe = 0; golpe < golpes; golpe += 1) {
+          dispararProgramado(
+            { banco, indice: nota.fila },
+            nota.velocidad,
+            inicio + golpe * largoGolpe,
+            golpes > 1 ? largoGolpe * 0.9 : largoGolpe,
+            { semitonos: nota.tono, pan: nota.paneo, brillo: nota.brillo },
+          );
+        }
       }
     });
   });

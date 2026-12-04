@@ -76,6 +76,78 @@ export type Nota = {
   tono: number;
   /** 1 a 127. */
   velocidad: number;
+  /** De 1 a 100: probabilidad de que suene en cada vuelta (100 = siempre). */
+  probabilidad: number;
+  /** Golpes repetidos dentro de la nota (1 = uno solo; 2 a 8 = redoble, como los ratchets). */
+  ratchet: number;
+  /** Paneo de la nota, sumado al del pad: de -1 (izquierda) a 1 (derecha). */
+  paneo: number;
+  /** De 0 a 1: filtro paso bajo de la nota (1 = abierto, sin filtro). */
+  brillo: number;
+};
+
+/** Lo que hace falta para crear una nota: los parámetros extra tienen valor por defecto. */
+export type DatosNota = Omit<Nota, 'id' | 'probabilidad' | 'ratchet' | 'paneo' | 'brillo'> &
+  Partial<Pick<Nota, 'probabilidad' | 'ratchet' | 'paneo' | 'brillo'>>;
+
+/** Parámetros de cada nota que se editan en el carril de abajo del rack y del piano roll. */
+export const PARAMETROS_NOTA = [
+  { id: 'velocidad', nombre: 'Velocidad', minimo: 1, maximo: 127, porDefecto: 100, bipolar: false },
+  {
+    id: 'probabilidad',
+    nombre: 'Probabilidad',
+    minimo: 1,
+    maximo: 100,
+    porDefecto: 100,
+    bipolar: false,
+  },
+  { id: 'ratchet', nombre: 'Ratchet', minimo: 1, maximo: 8, porDefecto: 1, bipolar: false },
+  { id: 'paneo', nombre: 'Paneo', minimo: -1, maximo: 1, porDefecto: 0, bipolar: true },
+  { id: 'brillo', nombre: 'Filtro', minimo: 0, maximo: 1, porDefecto: 1, bipolar: false },
+] as const;
+export type IdParametroNota = (typeof PARAMETROS_NOTA)[number]['id'];
+
+/** El valor de un parámetro como texto, para los títulos. */
+export const textoParametro = (id: IdParametroNota, valor: number): string => {
+  switch (id) {
+    case 'velocidad':
+      return `velocidad ${Math.round(valor)}`;
+    case 'probabilidad':
+      return `${Math.round(valor)} % de las veces`;
+    case 'ratchet':
+      return valor <= 1 ? 'sin ratchet' : `ratchet ×${Math.round(valor)}`;
+    case 'paneo':
+      return Math.abs(valor) < 0.01
+        ? 'paneo al centro'
+        : `paneo ${Math.round(Math.abs(valor) * 100)} % ${valor < 0 ? 'izq.' : 'der.'}`;
+    case 'brillo':
+      return valor >= 0.999 ? 'filtro abierto' : `filtro ${Math.round(valor * 100)} %`;
+  }
+};
+
+/** Valor de un parámetro en fracción de su rango (0 abajo, 1 arriba): para dibujar las barras. */
+export const fraccionParametro = (id: IdParametroNota, valor: number): number => {
+  const p = PARAMETROS_NOTA.find((candidato) => candidato.id === id);
+  if (p === undefined) return 0;
+  return (valor - p.minimo) / (p.maximo - p.minimo);
+};
+
+/** Al revés: de una altura (0 a 1) al valor del parámetro, ya ajustado. */
+export const parametroDeFraccion = (id: IdParametroNota, fraccion: number): number => {
+  const p = PARAMETROS_NOTA.find((candidato) => candidato.id === id);
+  if (p === undefined) return 0;
+  const f = Math.min(1, Math.max(0, fraccion));
+  return limitarParametro(id, p.minimo + f * (p.maximo - p.minimo));
+};
+
+/** Un parámetro con su valor ajustado a su rango (el ratchet y la velocidad, enteros). */
+export const limitarParametro = (id: IdParametroNota, valor: number): number => {
+  const parametro = PARAMETROS_NOTA.find((p) => p.id === id);
+  if (parametro === undefined || !Number.isFinite(valor)) return 0;
+  const limitado = Math.min(parametro.maximo, Math.max(parametro.minimo, valor));
+  return id === 'paneo' || id === 'brillo'
+    ? Math.round(limitado * 100) / 100
+    : Math.round(limitado);
 };
 
 export type Patron = {
@@ -115,7 +187,14 @@ export const crearPatron = (banco: number, nombre: string): Patron => ({
   notas: [],
 });
 
-export const crearNota = (datos: Omit<Nota, 'id'>): Nota => ({ id: crearId(), ...datos });
+export const crearNota = (datos: DatosNota): Nota => ({
+  id: crearId(),
+  probabilidad: 100,
+  ratchet: 1,
+  paneo: 0,
+  brillo: 1,
+  ...datos,
+});
 
 /** Paso de la rejilla al que pertenece una nota (el más cercano), dentro del patrón. */
 export const pasoDeNota = (nota: Nota, largo: number): number =>

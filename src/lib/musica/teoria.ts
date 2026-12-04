@@ -122,6 +122,31 @@ export const notasAcorde = (
   return notas;
 };
 
+/** Notas de la escala (clases de nota, desde la tónica). */
+export const intervalosEscala = (escala: IdEscala): readonly number[] => intervalosDe(escala);
+
+/**
+ * Nota MIDI de un grado de la escala (0 = tónica; 7 = tónica una octava arriba en una
+ * escala de 7 notas; admite negativos), con la tónica en la octava de `base`.
+ */
+export const notaDeGrado = ({ tonica, escala }: Tonalidad, grado: number, base: number): number => {
+  const intervalos = intervalosDe(escala);
+  const largo = intervalos.length || 1;
+  const octava = Math.floor(grado / largo);
+  const indice = ((grado % largo) + largo) % largo;
+  const tonicaBase = base - claseDe(base - tonica);
+  return tonicaBase + octava * 12 + (intervalos[indice] ?? 0);
+};
+
+/** Grado (con octavas) de una nota de la escala respecto a la tónica de la octava de `base`. */
+export const gradoDeNota = (tonalidad: Tonalidad, nota: number, base: number): number => {
+  const ajustada = ajustarAEscala(nota, tonalidad);
+  const largo = intervalosDe(tonalidad.escala).length || 1;
+  for (let grado = -largo * 6; grado <= largo * 6; grado += 1)
+    if (notaDeGrado(tonalidad, grado, base) === ajustada) return grado;
+  return 0;
+};
+
 /** Nombre corto de la tonalidad, por ejemplo "A Menor natural". */
 export const textoTonalidad = ({ tonica, escala }: Tonalidad): string =>
   `${NOMBRES_TONICA[tonica] ?? '?'} ${ESCALAS.find((e) => e.id === escala)?.nombre ?? ''}`;

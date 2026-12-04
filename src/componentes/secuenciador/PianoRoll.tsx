@@ -4,8 +4,10 @@ import {
   useRef,
   useState,
   type KeyboardEvent,
+  type MouseEvent as EventoRaton,
   type PointerEvent as EventoPuntero,
 } from 'react';
+import { GeneradorNotas } from '@/componentes/secuenciador/GeneradorNotas';
 import { claseBoton, clasePanel } from '@/componentes/ui/clases';
 import {
   ACORDES,
@@ -22,8 +24,14 @@ import {
   PASOS_POR_PULSO,
   REJILLAS_CUANTIZACION,
   TONO_NOTA,
+  PARAMETROS_NOTA,
   VELOCIDAD_POR_DEFECTO,
+  crearNota,
+  fraccionParametro,
+  parametroDeFraccion,
   patronActivo,
+  textoParametro,
+  type IdParametroNota,
   type IdRejilla,
   type Nota,
 } from '@/lib/secuenciador/formato';
@@ -56,6 +64,36 @@ const PASO_MINIMO_PX = 10;
 /** Zona del borde derecho de una nota que sirve para alargarla, en píxeles. */
 const BORDE_PX = 6;
 const FUENTE_AUDICION = 'secuenciador-piano-roll';
+/** Alto del carril de parámetros, en píxeles: se cambia arrastrando su barra de arriba. */
+const ALTO_CARRIL = { minimo: 60, maximo: 420, porDefecto: 140 } as const;
+const CLAVE_ALTO_CARRIL = 'diggin.altoCarrilPianoRoll';
+/** Margen dentro del carril para que la cabeza y el número del máximo no se corten. */
+const MARGEN_CARRIL = { arriba: 24, abajo: 8 } as const;
+
+const altoCarrilGuardado = (): number => {
+  const valor = Number(globalThis.localStorage?.getItem(CLAVE_ALTO_CARRIL));
+  return Number.isFinite(valor) && valor >= ALTO_CARRIL.minimo && valor <= ALTO_CARRIL.maximo
+    ? valor
+    : ALTO_CARRIL.porDefecto;
+};
+
+/** Valor corto encima de cada barra del carril. */
+const valorCorto = (parametro: IdParametroNota, valor: number): string => {
+  switch (parametro) {
+    case 'probabilidad':
+      return `${Math.round(valor)}%`;
+    case 'ratchet':
+      return `×${Math.round(valor)}`;
+    case 'paneo':
+      return Math.abs(valor) < 0.01
+        ? 'C'
+        : `${valor < 0 ? 'I' : 'D'}${Math.round(Math.abs(valor) * 100)}`;
+    case 'brillo':
+      return `${Math.round(valor * 100)}%`;
+    default:
+      return String(Math.round(valor));
+  }
+};
 
 /** Opciones del selector de herramienta: una nota, acordes de la escala o acordes fijos. */
 const HERRAMIENTAS: readonly { id: string; texto: string; herramienta: Herramienta }[] = [
@@ -129,6 +167,7 @@ export const PianoRoll = () => {
   const [zoomH, setZoomH] = useState<number>(ZOOM_H.minimo);
   const [altoFila, setAltoFila] = useState<number>(ALTO_FILA.porDefecto);
   const [completa, setCompleta] = useState(false);
+  const [generando, setGenerando] = useState(false);
   const [anchoVisible, setAnchoVisible] = useState(800);
   const [altoVisible, setAltoVisible] = useState(400);
   const [idHerramienta, setIdHerramienta] = useState('nota');
@@ -138,6 +177,14 @@ export const PianoRoll = () => {
   const [seleccion, setSeleccion] = useState<ReadonlySet<string>>(new Set());
   const [duracionNueva, setDuracionNueva] = useState(1);
   const [vista, setVista] = useState<Vista>(new Map());
+  const [parametro, setParametro] = useState<IdParametroNota>('velocidad');
+  const [altoCarril, setAltoCarril] = useState<number>(altoCarrilGuardado);
+  const arrastreCarril = useRef<{ y: number; alto: number } | null>(null);
+  const cambiarAltoCarril = (alto: number): void => {
+    const limitado = Math.round(Math.min(ALTO_CARRIL.maximo, Math.max(ALTO_CARRIL.minimo, alto)));
+    setAltoCarril(limitado);
+    globalThis.localStorage?.setItem(CLAVE_ALTO_CARRIL, String(limitado));
+  };
   const arrastre = useRef<Arrastre>(null);
   const desplazable = useRef<HTMLDivElement>(null);
   const carrilVelocidad = useRef<HTMLDivElement>(null);
@@ -172,7 +219,13 @@ export const PianoRoll = () => {
   useEffect(() => {
     const alPulsar = (evento: globalThis.KeyboardEvent): void => {
       if (esCampoDeTexto(evento.target)) return;
-      if (evento.key === 'Escape' && completa) {
+      const mando = evento.metaKey || evento.ctrlKey;
+      // ⌘ (Ctrl en Windows) + RePág aleja y + AvPág acerca
+      if (mando && (evento.key === 'PageUp' || evento.key === 'PageDown')) {
+        evento.preventDefault();
+        const factor = evento.key === 'PageDown' ? 1.25 : 1 / 1.25;
+        setZoomH((actual) => Math.min(ZOOM_H.maximo, Math.max(ZOOM_H.minimo, actual * factor)));
+      } else if (evento.key === 'Escape' && completa) {
         evento.preventDefault();
         setCompleta(false);
       } else if (evento.code === 'KeyP' && !evento.metaKey && !evento.ctrlKey && !evento.altKey) {
@@ -294,7 +347,7 @@ export const PianoRoll = () => {
       const ids = anadirNotas(banco, datos);
       setSeleccion(new Set(ids));
       escuchar(tonos);
-      const creadas = datos.map((dato, i) => ({ ...dato, id: ids[i] ?? '' }));
+      const creadas = datos.map((dato, i) => ({ ...crearNota(dato), id: ids[i] ?? '' }));
       const principal = creadas[0];
       if (principal === undefined) return;
       arrastre.current = {
@@ -408,11 +461,9 @@ export const PianoRoll = () => {
     const hasta = Math.max(...elegidas.map((n) => n.inicio + n.duracion));
     const paso = pasoIman > 0 ? pasoIman : 1;
     portapapeles = {
-      notas: elegidas.map(({ inicio, duracion, tono, velocidad }) => ({
+      notas: elegidas.map(({ id: _id, fila: _fila, inicio, ...resto }) => ({
+        ...resto,
         inicio: inicio - desde,
-        duracion,
-        tono,
-        velocidad,
       })),
       largo: Math.max(paso, Math.ceil((hasta - desde) / paso - 0.001) * paso),
     };
@@ -472,18 +523,28 @@ export const PianoRoll = () => {
     evento.stopPropagation();
   };
 
-  /** Barra de velocidad: arrastrar en vertical sobre una nota cambia su velocidad. */
-  const alVelocidad = (evento: EventoPuntero<HTMLDivElement>): void => {
-    if ((evento.buttons & 1) === 0) return;
+  /**
+   * Carril de abajo: arrastrar en vertical sobre una nota cambia el parámetro elegido
+   * (velocidad, probabilidad, ratchet, paneo o filtro). Doble clic: su valor por defecto.
+   */
+  const alParametro = (evento: EventoRaton<HTMLDivElement>, porDefecto = false): void => {
+    if (!porDefecto && (evento.buttons & 1) === 0) return;
     const caja = evento.currentTarget.getBoundingClientRect();
     const x = (evento.clientX - caja.left) / zoom;
-    const velocidad = Math.round(
-      Math.min(1, Math.max(0, 1 - (evento.clientY - caja.top) / caja.height)) * 127,
+    const valor = porDefecto
+      ? (PARAMETROS_NOTA.find((p) => p.id === parametro)?.porDefecto ?? 0)
+      : parametroDeFraccion(
+          parametro,
+          1 -
+            (evento.clientY - caja.top - MARGEN_CARRIL.arriba) /
+              (caja.height - MARGEN_CARRIL.arriba - MARGEN_CARRIL.abajo),
+        );
+    const cercanas = notas.filter(
+      (nota) => Math.abs(nota.inicio - x) * zoom <= Math.max(8, anchoBarra),
     );
-    const cercanas = notas.filter((nota) => Math.abs(nota.inicio - x) * zoom <= 6);
     const objetivo = seleccion.size > 0 ? cercanas.filter((n) => seleccion.has(n.id)) : cercanas;
     for (const nota of objetivo.length > 0 ? objetivo : cercanas)
-      cambiarNota(banco, nota.id, { velocidad: Math.max(1, velocidad) });
+      if (nota[parametro] !== valor) cambiarNota(banco, nota.id, { [parametro]: valor });
   };
 
   const fondoRejilla = {
@@ -499,6 +560,10 @@ export const PianoRoll = () => {
   const xSonando = posicion === null ? null : (posicion % largo) * zoom;
   const posicionDe = (nota: Nota) => vista.get(nota.id) ?? nota;
   const numeroCompases = Math.ceil(largo / pasosPorCompas);
+  const datosParametro = PARAMETROS_NOTA.find((p) => p.id === parametro) ?? PARAMETROS_NOTA[0];
+  /** Ancho de cada barra del carril: más ancha cuanto más zoom, para poder cogerla. */
+  const anchoBarra = Math.min(16, Math.max(10, zoom * 0.5));
+  const textoEscalaCarril = (valor: number): string => valorCorto(parametro, valor);
   const textoLetra = Math.min(11, altoFilaVista - 4);
 
   return (
@@ -520,7 +585,16 @@ export const PianoRoll = () => {
         </span>
         <button
           type="button"
-          className={`${clasePequeno} ml-auto ${completa ? '!border-acento' : ''}`}
+          className={`${clasePequeno} ml-auto ${generando ? '!border-acento !bg-acento/25' : ''}`}
+          onClick={() => setGenerando(!generando)}
+          aria-expanded={generando}
+          title="Progresiones, melodías, arpegios, acordes y rolls de charles en la escala del proyecto"
+        >
+          ✦ Generadores
+        </button>
+        <button
+          type="button"
+          className={`${clasePequeno} ${completa ? '!border-acento' : ''}`}
           onClick={() => setCompleta(!completa)}
           aria-pressed={completa}
           title={completa ? 'Esc · Volver a la página' : 'P · Pantalla completa'}
@@ -528,6 +602,20 @@ export const PianoRoll = () => {
           {completa ? '✕ Cerrar' : '⛶ Pantalla completa'}
         </button>
       </div>
+
+      {generando && (
+        <GeneradorNotas
+          banco={banco}
+          fila={fila}
+          notaRaiz={notaRaiz}
+          tonalidad={tonalidad}
+          largo={largo}
+          pasosPorCompas={pasosPorCompas}
+          notas={notas}
+          seleccion={seleccion}
+          alGenerar={(ids) => setSeleccion(new Set(ids))}
+        />
+      )}
 
       {/* Herramientas, como la barra de arriba del piano roll de FL */}
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs">
@@ -794,7 +882,7 @@ export const PianoRoll = () => {
                     data-nota={nota.id}
                     className={`absolute cursor-grab overflow-hidden rounded-sm border ${
                       elegida ? 'border-texto bg-acento-claro' : 'border-acento bg-acento'
-                    }`}
+                    } ${nota.probabilidad < 100 ? '!border-dashed !border-texto/80' : ''}`}
                     style={{
                       left: inicio * zoom,
                       top: (TONO_NOTA.maximo - tono) * altoFilaVista + 1,
@@ -802,8 +890,16 @@ export const PianoRoll = () => {
                       height: altoFilaVista - 2,
                       opacity: 0.45 + (nota.velocidad / 127) * 0.55,
                     }}
-                    title={`${nombreFila(tono)} · paso ${(inicio + 1).toFixed(2).replace('.', ',')} · dura ${duracion.toFixed(2).replace('.', ',')} pasos · velocidad ${nota.velocidad}${fueraDeRejilla ? ' · fuera de la rejilla' : ''}`}
+                    title={`${nombreFila(tono)} · paso ${(inicio + 1).toFixed(2).replace('.', ',')} · dura ${duracion.toFixed(2).replace('.', ',')} pasos · velocidad ${nota.velocidad}${nota.probabilidad < 100 ? ` · ${nota.probabilidad} %` : ''}${nota.ratchet > 1 ? ` · ratchet ×${nota.ratchet}` : ''}${Math.abs(nota.paneo) >= 0.01 ? ` · ${textoParametro('paneo', nota.paneo)}` : ''}${nota.brillo < 0.999 ? ` · ${textoParametro('brillo', nota.brillo)}` : ''}${fueraDeRejilla ? ' · fuera de la rejilla' : ''}`}
                   >
+                    {/* Ratchet: la nota partida en sus golpes */}
+                    {Array.from({ length: nota.ratchet - 1 }, (_, k) => (
+                      <span
+                        key={k}
+                        className="pointer-events-none absolute inset-y-0 w-px bg-fondo/70"
+                        style={{ left: `${((k + 1) / nota.ratchet) * 100}%` }}
+                      />
+                    ))}
                     {anchoNota > 26 && altoFilaVista >= 12 && (
                       <span
                         className="pointer-events-none flex h-full items-center truncate pl-0.5 font-mono leading-none text-fondo"
@@ -829,34 +925,142 @@ export const PianoRoll = () => {
           </div>
         </div>
 
-        {/* Velocidad de las notas, como el editor de abajo de FL: fuera del desplazamiento vertical */}
-        <div className="flex shrink-0 border-t border-borde-fuerte bg-panel">
-          <span
-            className="shrink-0 border-r border-borde-fuerte pt-1 pr-1 text-right text-[10px] text-texto-suave"
-            style={{ width: ANCHO_TECLAS }}
+        {/* Parámetros de las notas, como el editor de abajo de FL: fuera del desplazamiento vertical */}
+        <div className="flex shrink-0 flex-col border-t border-borde-fuerte bg-panel">
+          {/* Barra de arriba: se arrastra para dar más o menos alto al carril */}
+          <div
+            role="separator"
+            aria-orientation="horizontal"
+            aria-label="Alto del carril de parámetros: arrastra arriba o abajo"
+            aria-valuenow={altoCarril}
+            aria-valuemin={ALTO_CARRIL.minimo}
+            aria-valuemax={ALTO_CARRIL.maximo}
+            tabIndex={0}
+            className="flex cursor-row-resize touch-none items-center gap-1 border-b border-borde bg-superficie px-2 py-1 select-none"
+            onPointerDown={(evento) => {
+              if ((evento.target as HTMLElement).closest('button') !== null) return;
+              evento.currentTarget.setPointerCapture(evento.pointerId);
+              arrastreCarril.current = { y: evento.clientY, alto: altoCarril };
+            }}
+            onPointerMove={(evento) => {
+              const inicio = arrastreCarril.current;
+              if (inicio === null) return;
+              cambiarAltoCarril(inicio.alto + (inicio.y - evento.clientY));
+            }}
+            onPointerUp={() => {
+              arrastreCarril.current = null;
+            }}
+            onKeyDown={(evento) => {
+              if (evento.key === 'ArrowUp') cambiarAltoCarril(altoCarril + 20);
+              else if (evento.key === 'ArrowDown') cambiarAltoCarril(altoCarril - 20);
+              else return;
+              evento.preventDefault();
+            }}
           >
-            Velocidad
-          </span>
-          <div ref={carrilVelocidad} className="min-w-0 flex-1 overflow-hidden">
+            <span className="mr-1 text-texto-suave" aria-hidden="true">
+              ⠿
+            </span>
+            {PARAMETROS_NOTA.map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                onClick={() => setParametro(p.id)}
+                aria-pressed={parametro === p.id}
+                className={`${clasePequeno} ${parametro === p.id ? '!border-acento !bg-acento/25' : ''}`}
+              >
+                {p.nombre}
+              </button>
+            ))}
+            <span className="ml-3 text-xs text-texto-suave">
+              Arrastra en vertical sobre las barras · doble clic: valor por defecto
+              {seleccion.size > 0 ? ' · solo cambia lo elegido' : ''}
+            </span>
+            <span className="ml-auto text-xs text-texto-suave">↕ arrastra esta barra</span>
+          </div>
+          <div className="flex">
+            {/* Escala del parámetro: arriba el máximo, abajo el mínimo */}
             <div
-              className="relative h-14 cursor-ns-resize touch-none"
-              style={{ width: ancho }}
-              onPointerDown={(evento) => {
-                evento.currentTarget.setPointerCapture(evento.pointerId);
-                alVelocidad(evento);
+              className="flex shrink-0 flex-col justify-between border-r border-borde-fuerte pr-1 text-right font-mono text-[10px] leading-none text-texto-suave"
+              style={{
+                width: ANCHO_TECLAS,
+                height: altoCarril,
+                paddingTop: MARGEN_CARRIL.arriba - 5,
+                paddingBottom: MARGEN_CARRIL.abajo - 5,
               }}
-              onPointerMove={alVelocidad}
             >
-              {notas.map((nota) => (
-                <span
-                  key={nota.id}
-                  className={`absolute bottom-0 w-1 rounded-t-sm ${seleccion.has(nota.id) ? 'bg-acento-claro' : 'bg-acento'}`}
-                  style={{
-                    left: posicionDe(nota).inicio * zoom,
-                    height: `${(nota.velocidad / 127) * 100}%`,
-                  }}
-                />
-              ))}
+              <span>{textoEscalaCarril(datosParametro.maximo)}</span>
+              {datosParametro.bipolar && <span>{textoEscalaCarril(0)}</span>}
+              <span>{textoEscalaCarril(datosParametro.minimo)}</span>
+            </div>
+            <div ref={carrilVelocidad} className="min-w-0 flex-1 overflow-hidden">
+              <div
+                className="relative cursor-ns-resize touch-none"
+                style={{ width: ancho, height: altoCarril }}
+                onPointerDown={(evento) => {
+                  evento.currentTarget.setPointerCapture(evento.pointerId);
+                  alParametro(evento);
+                }}
+                onPointerMove={(evento) => alParametro(evento)}
+                onDoubleClick={(evento) => alParametro(evento, true)}
+              >
+                <div
+                  className="pointer-events-none absolute inset-x-0"
+                  style={{ top: MARGEN_CARRIL.arriba, bottom: MARGEN_CARRIL.abajo }}
+                >
+                  {/* Líneas guía al 25, 50 y 75 % */}
+                  {[0.25, 0.5, 0.75].map((guia) => (
+                    <span
+                      key={guia}
+                      className={`pointer-events-none absolute inset-x-0 h-px ${
+                        datosParametro.bipolar && guia === 0.5 ? 'bg-borde-fuerte' : 'bg-borde/60'
+                      }`}
+                      style={{ bottom: `${guia * 100}%` }}
+                    />
+                  ))}
+                  {notas.map((nota) => {
+                    const f = fraccionParametro(parametro, nota[parametro]);
+                    const elegida = seleccion.has(nota.id);
+                    const color = elegida ? 'bg-acento-claro' : 'bg-acento';
+                    const izquierda = posicionDe(nota).inicio * zoom;
+                    return (
+                      <span
+                        key={nota.id}
+                        title={textoParametro(parametro, nota[parametro])}
+                        className="pointer-events-none absolute"
+                        style={{
+                          left: izquierda,
+                          width: anchoBarra,
+                          ...(datosParametro.bipolar
+                            ? {
+                                bottom: `${Math.min(f, 0.5) * 100}%`,
+                                height: `${Math.abs(f - 0.5) * 100}%`,
+                              }
+                            : { bottom: 0, height: `${f * 100}%` }),
+                        }}
+                      >
+                        {/* Palo y cabeza, como las «piruletas» de FL */}
+                        <span
+                          className={`absolute inset-y-0 left-1/2 w-0.5 -translate-x-1/2 ${color}`}
+                        />
+                        <span
+                          className={`absolute left-1/2 h-2.5 w-2.5 -translate-x-1/2 rounded-full border border-fondo ${color}`}
+                          style={datosParametro.bipolar && f < 0.5 ? { bottom: -5 } : { top: -5 }}
+                        />
+                        {altoCarril >= 90 && (
+                          <span
+                            className="absolute left-1/2 -translate-x-1/2 font-mono text-[10px] whitespace-nowrap text-texto"
+                            style={
+                              datosParametro.bipolar && f < 0.5 ? { bottom: -18 } : { top: -18 }
+                            }
+                          >
+                            {valorCorto(parametro, nota[parametro])}
+                          </span>
+                        )}
+                      </span>
+                    );
+                  })}
+                </div>
+              </div>
             </div>
           </div>
         </div>
@@ -867,9 +1071,9 @@ export const PianoRoll = () => {
           Clic: nota o acorde nuevo (con la última duración) · Arrastrar: mover · Borde derecho:
           alargar · Clic derecho: borrar · Mayús + clic: añadir a la selección · Alt: sin imán ·
           Flechas: mover lo elegido (Mayús + ↑↓: una octava) · ⌘C / ⌘V: copiar y pegar · ⌘D:
-          duplicar · ⌘A: todas · Supr: borrar · Q: cuantizar · ⌘ + rueda: zoom · Alt + rueda: alto ·
-          P: pantalla completa · La nota raíz (la del sample tal cual) se cambia en el editor del
-          pad
+          duplicar · ⌘A: todas · Supr: borrar · Q: cuantizar · ⌘ + rueda o ⌘ + RePág / AvPág: zoom ·
+          Alt + rueda: alto · Esc: salir de pantalla completa · P: pantalla completa · La nota raíz
+          (la del sample tal cual) se cambia en el editor del pad
         </p>
       )}
     </section>

@@ -182,6 +182,18 @@ export const crearMotorPads = async (
       nodos.push(filtro);
     }
 
+    // Filtro de la nota (secuenciador): paso bajo de 80 Hz a 20 kHz, en escala exponencial
+    const brillo = variacion?.brillo;
+    if (brillo !== undefined && brillo < 0.999) {
+      const filtroNota = contexto.createBiquadFilter();
+      filtroNota.type = 'lowpass';
+      filtroNota.frequency.value = 80 * (20000 / 80) ** Math.max(0, brillo);
+      filtroNota.Q.value = 0.7;
+      ultimo.connect(filtroNota);
+      ultimo = filtroNota;
+      nodos.push(filtroNota);
+    }
+
     const adsr = adsrEfectiva(configuracion, banco, pad);
     const ataque = Math.max(0.001, variacion?.ataque ?? adsr.ataque);
     const decaimiento = Math.max(0.001, variacion?.decaimiento ?? adsr.decaimiento);
@@ -198,7 +210,7 @@ export const crearMotorPads = async (
     // Curva suave: los golpes flojos se oyen, pero hay recorrido
     nivel.gain.value = v ** 1.6 * 10 ** (pad.volumen / 20);
     const panorama = contexto.createStereoPanner();
-    panorama.pan.value = pad.pan;
+    panorama.pan.value = Math.min(1, Math.max(-1, pad.pan + (variacion?.pan ?? 0)));
     envolvente.connect(nivel).connect(panorama);
     nodos.push(nivel, panorama);
     const destino = pad.bus === 'ninguno' ? ranuras.master.entrada : ranuras[pad.bus].entrada;

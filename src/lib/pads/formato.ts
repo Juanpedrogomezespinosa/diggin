@@ -369,6 +369,10 @@ export type Variacion = {
   frecuencia?: number;
   ataque?: number;
   decaimiento?: number;
+  /** Paneo sumado al del pad (notas del secuenciador). */
+  pan?: number;
+  /** De 0 a 1: filtro paso bajo extra (1 = abierto). */
+  brillo?: number;
 };
 
 export const variacion16Niveles = (parametro: Parametro16Niveles, nivel: number): Variacion => {
