@@ -1,3 +1,4 @@
+import { BUSES_PLANTILLA } from '@/lib/mezcla/formato';
 import { BANCOS, ETIQUETAS_RANURA, nombrePad, type RanuraEfecto } from '@/lib/pads/formato';
 
 // MIDI de los pads: leer mensajes, el mapa de controles (qué hace cada knob, fader o botón)
@@ -176,7 +177,7 @@ export type Ciclable = (typeof CICLABLES)[number];
 export const ETIQUETAS_CICLABLE: Record<Ciclable, string> = {
   modo: 'Modo de disparo del pad elegido',
   filtro: 'Tipo de filtro del pad elegido',
-  bus: 'Bus del pad elegido',
+  bus: 'Pista de la mesa del pad elegido',
   grupo: 'Grupo de corte del pad elegido',
 };
 
@@ -227,6 +228,8 @@ export type Destino =
   | { tipo: 'pad'; banco: number; indice: number }
   | { tipo: 'efecto'; ranura: RanuraEfecto; parametro: number }
   | { tipo: 'volumenRanura'; ranura: RanuraEfecto }
+  /** Volumen de una pista de la mesa (los buses de la plantilla van en los faders). */
+  | { tipo: 'volumenPista'; pista: string; nombre: string }
   | { tipo: 'activarEfecto'; ranura: RanuraEfecto }
   | { tipo: 'padElegido'; propiedad: PropiedadPad }
   | { tipo: 'alternar'; que: Alternable }
@@ -246,6 +249,10 @@ export const claveDestino = (destino: Destino): string => {
     case 'volumenRanura':
     case 'activarEfecto':
       return `${destino.tipo}:${destino.ranura}`;
+    case 'volumenPista':
+      if (typeof destino.pista !== 'string' || typeof destino.nombre !== 'string')
+        throw new Error('Destino dañado');
+      return `volumenPista:${destino.pista}`;
     case 'padElegido':
       return `padElegido:${destino.propiedad}`;
     case 'alternar':
@@ -270,6 +277,8 @@ export const describirDestino = (destino: Destino): string => {
       return `${ETIQUETAS_RANURA[destino.ranura]}: parámetro ${destino.parametro + 1}`;
     case 'volumenRanura':
       return `${ETIQUETAS_RANURA[destino.ranura]}: volumen`;
+    case 'volumenPista':
+      return `${destino.nombre}: volumen`;
     case 'activarEfecto':
       return `${ETIQUETAS_RANURA[destino.ranura]}: activar efecto`;
     case 'padElegido':
@@ -293,6 +302,7 @@ export const describirDestino = (destino: Destino): string => {
 export const esContinuo = (destino: Destino): boolean =>
   destino.tipo === 'efecto' ||
   destino.tipo === 'volumenRanura' ||
+  destino.tipo === 'volumenPista' ||
   destino.tipo === 'padElegido' ||
   destino.tipo === 'repeat';
 
@@ -366,14 +376,30 @@ export const asignacionDe = (mapa: MapaMidi, destino: Destino): Asignacion | und
  * Pasos del asistente: en cada uno se mueven 4 controles de izquierda a derecha y se
  * asignan en ese orden. Así queda la distribución, por banco de control de la MPD226:
  *
- * - A (efectos de los buses): Q-Links → Bus 1 (3 parámetros y volumen); faders → Bus 2;
- *   botones → activar Bus 1, Bus 2 y Máster, y Full Level.
+ * - A (efectos y buses): Q-Links → Delay (3 parámetros y volumen); faders → volumen de
+ *   los buses de la mesa (Batería, Bajo, Samples y FX); botones → activar Delay, Reverb y
+ *   Máster, y Full Level.
  * - B (máster y modos): Q-Links → Máster; faders → ADSR del pad elegido; botones →
  *   16 Levels, Note Repeat, Reverse y Parar todo.
  * - C (pad elegido): Q-Links → tono, afinación, filtro y resonancia; faders → volumen,
  *   panorama, división y swing del Note Repeat; botones → modo, filtro, bus y grupo.
  */
 export type PasoAsistente = { texto: string; ayuda: string; destinos: Destino[] };
+
+/** Faders del banco A: los buses de la plantilla de la mesa, de izquierda a derecha. */
+export const DESTINOS_FADERS_BUSES: Destino[] = BUSES_PLANTILLA.map((bus) => ({
+  tipo: 'volumenPista',
+  pista: bus.id,
+  nombre: bus.nombre,
+}));
+
+/** Lo que llevaban los faders del banco A antes de la mesa (el Bus 2 entero). */
+export const DESTINOS_FADERS_ANTIGUOS: Destino[] = [
+  { tipo: 'efecto', ranura: 'bus2', parametro: 0 },
+  { tipo: 'efecto', ranura: 'bus2', parametro: 1 },
+  { tipo: 'efecto', ranura: 'bus2', parametro: 2 },
+  { tipo: 'volumenRanura', ranura: 'bus2' },
+];
 
 const efectoCompleto = (ranura: RanuraEfecto): Destino[] => [
   { tipo: 'efecto', ranura, parametro: 0 },
@@ -390,8 +416,8 @@ export const PASOS_ASISTENTE: readonly PasoAsistente[] = [
   },
   {
     texto: 'Banco de control A · Faders',
-    ayuda: 'Mueve los faders 1, 2, 3 y 4, en ese orden.',
-    destinos: efectoCompleto('bus2'),
+    ayuda: 'Mueve los faders 1, 2, 3 y 4, en ese orden: bus de batería, bajo, samples y FX.',
+    destinos: DESTINOS_FADERS_BUSES,
   },
   {
     texto: 'Banco de control A · Botones',

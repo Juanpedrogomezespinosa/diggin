@@ -1,5 +1,5 @@
 // Pads del proyecto del sampler, al estilo de una SP-404 o una MPC: 4 bancos de 16 pads,
-// cada uno con un corte, su sonido y su envolvente, más 2 buses de efectos y un máster.
+// cada uno con un corte, su sonido y su envolvente, y la mesa de mezclas por la que suenan.
 
 export const BANCOS = ['A', 'B', 'C', 'D'] as const;
 export type Banco = (typeof BANCOS)[number];
@@ -26,14 +26,6 @@ export const ETIQUETAS_FILTRO_PAD: Record<FiltroPad, string> = {
   ninguno: 'Sin filtro',
   pasoBajo: 'Paso bajo',
   pasoAlto: 'Paso alto',
-};
-
-export const BUSES = ['ninguno', 'bus1', 'bus2'] as const;
-export type Bus = (typeof BUSES)[number];
-export const ETIQUETAS_BUS: Record<Bus, string> = {
-  ninguno: 'Directo al máster',
-  bus1: 'Bus 1',
-  bus2: 'Bus 2',
 };
 
 /** Envolvente: tiempos en segundos y sostenido de 0 a 1. */
@@ -98,7 +90,8 @@ export type Pad = {
   resonancia: number;
   /** null = hereda la del banco (o la global). */
   adsr: Adsr | null;
-  bus: Bus;
+  /** Pista de la mesa de mezclas por la que sale (su id), o null para el máster. */
+  pista: string | null;
   /** Nota MIDI que suena con el tono original (60 = C3): da nombre a las notas del piano roll. */
   notaRaiz: number;
 };
@@ -127,7 +120,7 @@ export const crearPad = (): Pad => ({
   frecuencia: 2000,
   resonancia: 0.7,
   adsr: null,
-  bus: 'ninguno',
+  pista: null,
   notaRaiz: 60,
 });
 
@@ -142,174 +135,32 @@ export const ajustesDe = ({ muestra: _m, recorte: _r, grupo: _g, ...ajustes }: P
 
 // --- Efectos ---
 
-export const TIPOS_EFECTO = [
-  'ninguno',
-  'filtroDj',
-  'isolator',
-  'lofi',
-  'vinilo',
-  'compresor',
-  'delay',
-  'reverb',
-  'stutter',
-] as const;
-export type TipoEfecto = (typeof TIPOS_EFECTO)[number];
+import { frecuenciaLog } from '@/lib/mezcla/catalogo';
+import { crearMezclador, type Mezclador } from '@/lib/mezcla/formato';
 
-/** Un parámetro de un efecto. El valor guardado va de 0 a 1; `texto` lo muestra en unidades. */
-export type ParametroEfecto = {
-  nombre: string;
-  porDefecto: number;
-  texto: (valor: number) => string;
-};
+export {
+  DIVISIONES_EFECTO,
+  EFECTOS,
+  TIPOS_EFECTO,
+  crearEfecto,
+  divisionEfecto,
+  frecuenciaLog,
+  valorIsolator,
+  type Efecto,
+  type ParametroEfecto,
+  type TipoEfecto,
+} from '@/lib/mezcla/catalogo';
 
-const porcentaje = (valor: number): string => `${Math.round(valor * 100)} %`;
-const decibelios = (valor: number): string => {
-  const db = valorIsolator(valor);
-  return db <= -40 ? 'corte' : `${db > 0 ? '+' : ''}${db.toFixed(1).replace('.', ',')} dB`;
-};
-
-/** Isolator: 0 corta la banda, 0,8 la deja igual y 1 la sube 6 dB. */
-export const valorIsolator = (valor: number): number =>
-  valor >= 0.8 ? ((valor - 0.8) / 0.2) * 6 : valor <= 0.02 ? -60 : -40 + (valor / 0.8) * 40;
-
-/** Divisiones del delay y del stutter, en pulsos. */
-export const DIVISIONES_EFECTO = [
-  { texto: '1/32', pulsos: 0.125 },
-  { texto: '1/16T', pulsos: 1 / 6 },
-  { texto: '1/16', pulsos: 0.25 },
-  { texto: '1/8T', pulsos: 1 / 3 },
-  { texto: '1/16·', pulsos: 0.375 },
-  { texto: '1/8', pulsos: 0.5 },
-  { texto: '1/4T', pulsos: 2 / 3 },
-  { texto: '1/8·', pulsos: 0.75 },
-  { texto: '1/4', pulsos: 1 },
-  { texto: '1/4·', pulsos: 1.5 },
-  { texto: '1/2', pulsos: 2 },
-  { texto: '1 compás', pulsos: 4 },
-] as const;
-
-export const divisionEfecto = (valor: number): (typeof DIVISIONES_EFECTO)[number] =>
-  DIVISIONES_EFECTO[
-    Math.min(DIVISIONES_EFECTO.length - 1, Math.floor(valor * DIVISIONES_EFECTO.length))
-  ] ?? DIVISIONES_EFECTO[0];
-
-/** Frecuencia de 20 Hz a 20 kHz en escala logarítmica. */
-export const frecuenciaLog = (valor: number): number =>
-  20 * 1000 ** Math.min(1, Math.max(0, valor));
-const hercios = (valor: number): string => {
-  const f = frecuenciaLog(valor);
-  return f >= 1000 ? `${(f / 1000).toFixed(1).replace('.', ',')} kHz` : `${Math.round(f)} Hz`;
-};
-
-export const EFECTOS: Record<
-  TipoEfecto,
-  { nombre: string; parametros: readonly ParametroEfecto[] }
-> = {
-  ninguno: { nombre: 'Sin efecto', parametros: [] },
-  filtroDj: {
-    nombre: 'Filtro DJ',
-    parametros: [
-      {
-        nombre: 'Corte',
-        porDefecto: 0.5,
-        texto: (v) =>
-          Math.abs(v - 0.5) < 0.02
-            ? 'abierto'
-            : v < 0.5
-              ? `PB ${porcentaje(1 - v * 2)}`
-              : `PA ${porcentaje(v * 2 - 1)}`,
-      },
-      { nombre: 'Resonancia', porDefecto: 0.3, texto: porcentaje },
-      { nombre: 'Mezcla', porDefecto: 1, texto: porcentaje },
-    ],
-  },
-  isolator: {
-    nombre: 'Isolator',
-    parametros: [
-      { nombre: 'Graves', porDefecto: 0.8, texto: decibelios },
-      { nombre: 'Medios', porDefecto: 0.8, texto: decibelios },
-      { nombre: 'Agudos', porDefecto: 0.8, texto: decibelios },
-    ],
-  },
-  lofi: {
-    nombre: 'Lo-fi',
-    parametros: [
-      { nombre: 'Bits', porDefecto: 0.5, texto: (v) => `${Math.round(16 - v * 12)} bits` },
-      { nombre: 'Muestreo', porDefecto: 0.4, texto: (v) => `÷${Math.round(1 + v * 15)}` },
-      { nombre: 'Tono', porDefecto: 0.7, texto: hercios },
-    ],
-  },
-  vinilo: {
-    nombre: 'Vinilo',
-    parametros: [
-      { nombre: 'Ruido', porDefecto: 0.4, texto: porcentaje },
-      { nombre: 'Wow', porDefecto: 0.3, texto: porcentaje },
-      { nombre: 'Desgaste', porDefecto: 0.4, texto: porcentaje },
-    ],
-  },
-  compresor: {
-    nombre: 'Compresor',
-    parametros: [
-      { nombre: 'Umbral', porDefecto: 0.5, texto: (v) => `${Math.round(-v * 50)} dB` },
-      {
-        nombre: 'Ratio',
-        porDefecto: 0.4,
-        texto: (v) => `${(1 + v * 19).toFixed(1).replace('.', ',')}:1`,
-      },
-      { nombre: 'Ganancia', porDefecto: 0.3, texto: (v) => `+${Math.round(v * 24)} dB` },
-    ],
-  },
-  delay: {
-    nombre: 'Delay',
-    parametros: [
-      { nombre: 'Tiempo', porDefecto: 0.6, texto: (v) => divisionEfecto(v).texto },
-      { nombre: 'Realimentación', porDefecto: 0.4, texto: porcentaje },
-      { nombre: 'Mezcla', porDefecto: 0.35, texto: porcentaje },
-    ],
-  },
-  reverb: {
-    nombre: 'Reverb',
-    parametros: [
-      {
-        nombre: 'Tamaño',
-        porDefecto: 0.5,
-        texto: (v) => `${(0.3 + v * 5.7).toFixed(1).replace('.', ',')} s`,
-      },
-      { nombre: 'Tono', porDefecto: 0.7, texto: hercios },
-      { nombre: 'Mezcla', porDefecto: 0.3, texto: porcentaje },
-    ],
-  },
-  stutter: {
-    nombre: 'Stutter',
-    parametros: [
-      { nombre: 'Longitud', porDefecto: 0.3, texto: (v) => divisionEfecto(v).texto },
-      { nombre: 'Retener', porDefecto: 0, texto: (v) => (v >= 0.5 ? 'repitiendo' : 'libre') },
-      { nombre: 'Mezcla', porDefecto: 1, texto: porcentaje },
-    ],
-  },
-};
-
-export type Efecto = { tipo: TipoEfecto; activo: boolean; parametros: [number, number, number] };
-
+/**
+ * Efectos que manejan las ruletas de la MPD (los destinos de MIDI learn): el primer hueco
+ * de las pistas «Bus 1» y «Bus 2» de la mesa y del máster.
+ */
 export const RANURAS_EFECTO = ['bus1', 'bus2', 'master'] as const;
 export type RanuraEfecto = (typeof RANURAS_EFECTO)[number];
 export const ETIQUETAS_RANURA: Record<RanuraEfecto, string> = {
-  bus1: 'Bus 1',
-  bus2: 'Bus 2',
+  bus1: 'Delay',
+  bus2: 'Reverb',
   master: 'Máster',
-};
-
-export const crearEfecto = (tipo: TipoEfecto): Efecto => {
-  const parametros = EFECTOS[tipo].parametros;
-  return {
-    tipo,
-    activo: tipo !== 'ninguno',
-    parametros: [
-      parametros[0]?.porDefecto ?? 0.5,
-      parametros[1]?.porDefecto ?? 0.5,
-      parametros[2]?.porDefecto ?? 0.5,
-    ],
-  };
 };
 
 /** Todo lo de los pads de un proyecto. */
@@ -319,26 +170,31 @@ export type ConfiguracionPads = {
   /** Envolvente de cada banco. null = hereda la global. */
   adsrBancos: (Adsr | null)[];
   adsrGlobal: Adsr;
-  efectos: Record<RanuraEfecto, Efecto>;
-  /** Volumen de cada ranura de efecto (lo que entra en el máster), en dB. */
-  volumenes: Record<RanuraEfecto, number>;
+  /** La mesa de mezclas: pistas, sus efectos y el máster. */
+  mezclador: Mezclador;
 };
 
 export const crearConfiguracionPads = (): ConfiguracionPads => ({
   bancos: BANCOS.map(() => Array.from({ length: PADS_POR_BANCO }, crearPad)),
   adsrBancos: BANCOS.map(() => null),
   adsrGlobal: ADSR_NEUTRA,
-  efectos: {
-    bus1: crearEfecto('delay'),
-    bus2: crearEfecto('reverb'),
-    master: crearEfecto('ninguno'),
-  },
-  volumenes: { bus1: 0, bus2: 0, master: 0 },
+  mezclador: crearMezclador(),
 });
 
 /** Envolvente que usa un pad: la suya, la de su banco o la global. */
 export const adsrEfectiva = (configuracion: ConfiguracionPads, banco: number, pad: Pad): Adsr =>
   pad.adsr ?? configuracion.adsrBancos[banco] ?? configuracion.adsrGlobal;
+
+/** Tipo de dato al arrastrar un pad (su clave «banco-índice»): a otro pad o a la mesa. */
+export const ARRASTRE_PAD = 'application/x-diggin-pad';
+
+/** Lee el pad arrastrado, o null si lo arrastrado no es un pad. */
+export const padArrastrado = (datos: DataTransfer): { banco: number; indice: number } | null => {
+  const [banco, indice] = datos.getData(ARRASTRE_PAD).split('-').map(Number);
+  return banco === undefined || indice === undefined || Number.isNaN(banco) || Number.isNaN(indice)
+    ? null
+    : { banco, indice };
+};
 
 /** "A1" … "D16". */
 export const nombrePad = (banco: number, indice: number): string =>

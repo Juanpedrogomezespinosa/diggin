@@ -3,14 +3,9 @@ import { useEffect, useRef, useState, type PointerEvent as EventoPuntero } from 
 import { HerramientasPatron } from '@/componentes/secuenciador/HerramientasPatron';
 import { Ruleta } from '@/componentes/ui/Ruleta';
 import { claseBoton, clasePanel } from '@/componentes/ui/clases';
-import {
-  BANCOS,
-  BUSES,
-  LIMITES_PAD,
-  RECORTE_MINIMO,
-  nombrePad,
-  type Bus,
-} from '@/lib/pads/formato';
+import { SelectorPista } from '@/componentes/mezcla/SelectorPista';
+import { $padsMarcados, alternarPadMarcado } from '@/stores/mezcla';
+import { ARRASTRE_PAD, BANCOS, LIMITES_PAD, RECORTE_MINIMO, nombrePad } from '@/lib/pads/formato';
 import { clavePad } from '@/lib/pads/motorPads';
 import {
   LARGOS_PATRON,
@@ -60,7 +55,6 @@ const FILAS = Array.from({ length: 16 }, (_, indice) => indice);
 
 /** Ancho de la cabecera de cada fila (punto, solo, ruletas, bus y nombre). */
 const ANCHO_CABECERA = '24rem';
-const TEXTO_BUS: Record<Bus, string> = { ninguno: 'Máster', bus1: 'Bus 1', bus2: 'Bus 2' };
 
 /** Recorrido de la ruleta de volumen, en dB: por debajo ya casi no se oye (para eso está el silencio). */
 const VOLUMEN_RULETA = { minimo: -36, maximo: LIMITES_PAD.volumen.maximo } as const;
@@ -95,6 +89,7 @@ const usePasoSonando = (banco: number): number | null => {
 /** Channel Rack: una fila de pasos por pad del grupo, como en FL Studio. */
 export const RackCanales = () => {
   const proyecto = useStore($proyecto);
+  const marcados = useStore($padsMarcados);
   const banco = useStore($bancoVisible);
   const elegido = useStore($padElegido);
   const sonandoPads = useStore($padsSonando);
@@ -398,37 +393,40 @@ export const RackCanales = () => {
                       })
                     }
                   />
-                  <select
+                  <SelectorPista
+                    banco={banco}
+                    indice={fila}
+                    nombreNueva={`${nombrePad(banco, fila)} ${pad.muestra?.nombre ?? ''}`.trim()}
                     className="h-6 w-16 shrink-0 rounded-sm border border-borde-fuerte bg-fondo px-0.5 text-[10px]"
-                    value={pad.bus}
-                    onChange={(evento) =>
-                      cambiarPad(lugar, (actual) => ({
-                        ...actual,
-                        bus: BUSES.find((b) => b === evento.target.value) ?? actual.bus,
-                      }))
-                    }
-                    aria-label={`Salida de ${nombrePad(banco, fila)}`}
-                    title="Por dónde sale: directo al máster o por un bus con sus efectos"
-                  >
-                    {BUSES.map((bus) => (
-                      <option key={bus} value={bus}>
-                        {TEXTO_BUS[bus]}
-                      </option>
-                    ))}
-                  </select>
+                  />
                   <button
                     type="button"
+                    draggable
+                    onDragStart={(evento) => {
+                      soltarPad('secuenciador');
+                      evento.dataTransfer.setData(ARRASTRE_PAD, `${banco}-${fila}`);
+                      evento.dataTransfer.effectAllowed = 'link';
+                    }}
                     onPointerDown={(evento) => {
                       if (evento.button !== 0) return;
+                      // ⇧ + clic: marcar para enlazar varios a la mesa con ⌘L
+                      if (evento.shiftKey) {
+                        alternarPadMarcado(banco, fila);
+                        return;
+                      }
                       $padElegido.set(lugar);
                       pulsarPad('secuenciador', lugar, 100);
                     }}
                     onPointerUp={() => soltarPad('secuenciador')}
                     onPointerLeave={() => soltarPad('secuenciador')}
-                    title="Clic: escuchar y elegir el pad (se edita abajo)"
+                    title="Clic: escuchar y elegir el pad · arrástralo a una tira del mezclador para enlazarlo · ⇧ + clic: marcar varios y ⌘L en el mezclador"
                     className={`flex h-7 min-w-0 flex-1 items-center gap-2 truncate rounded-md border px-2 text-left text-xs ${
                       esElegido ? 'border-acento bg-acento/20' : 'border-borde-fuerte bg-superficie'
-                    } ${suena ? '!bg-acento/45' : ''} ${muestra === null ? 'text-texto-suave' : ''}`}
+                    } ${suena ? '!bg-acento/45' : ''} ${muestra === null ? 'text-texto-suave' : ''} ${
+                      marcados.some((m) => m.banco === banco && m.indice === fila)
+                        ? 'ring-2 ring-sky-400'
+                        : ''
+                    }`}
                   >
                     <span className="font-mono text-texto-suave">{nombrePad(banco, fila)}</span>
                     <span className="truncate">{muestra?.nombre ?? 'vacío'}</span>

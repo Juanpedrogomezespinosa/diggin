@@ -1,6 +1,6 @@
 import { Ventana } from '@/componentes/escritorio/Ventana';
+import { MesaMezclas } from '@/componentes/mezcla/MesaMezclas';
 import { EditorPad } from '@/componentes/pads/EditorPad';
-import { PanelEfectos } from '@/componentes/pads/PanelEfectos';
 import { PanelResampleo } from '@/componentes/pads/PanelResampleo';
 import { RejillaPads } from '@/componentes/pads/RejillaPads';
 import { PianoRoll } from '@/componentes/secuenciador/PianoRoll';
@@ -35,7 +35,7 @@ export const VentanaEditorPad = () => (
 
 export const VentanaEfectos = () => (
   <Ventana id="efectos">
-    <PanelEfectos />
+    <MesaMezclas />
   </Ventana>
 );
 

@@ -38,7 +38,7 @@ const TEXTO_BOTON: Record<(typeof IDS_VENTANA)[number], string> = {
   pianoRoll: 'Piano roll',
   pads: 'Pads',
   editorPad: 'Editor del pad',
-  efectos: 'Efectos',
+  efectos: 'Mezclador',
   transporte: 'Grabación y MPD',
   resampleo: 'Resamplear',
 };

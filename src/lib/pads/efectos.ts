@@ -1,11 +1,15 @@
 import {
   EFECTOS,
+  anchoEq,
+  ataqueCompresor,
   divisionEfecto,
   frecuenciaLog,
+  gananciaEqDb,
+  relajacionCompresor,
   valorIsolator,
   type Efecto,
   type TipoEfecto,
-} from '@/lib/pads/formato';
+} from '@/lib/mezcla/catalogo';
 
 // Efectos de los buses y del máster de los pads, con nodos de Web Audio. El lo-fi y el
 // stutter necesitan tocar muestra a muestra: van en un AudioWorklet cargado desde un Blob.
@@ -325,18 +329,25 @@ const montar = (contexto: BaseAudioContext, tipo: TipoEfecto): Montaje => {
 
     case 'compresor': {
       const compresor = contexto.createDynamicsCompressor();
-      compresor.knee.value = 6;
-      compresor.attack.value = 0.003;
-      compresor.release.value = 0.2;
       const ganancia = contexto.createGain();
       entrada.connect(compresor).connect(ganancia);
       return {
         entrada,
         salida: ganancia,
-        ajustar: ([umbral = 0.5, ratio = 0.4, salida = 0.3]) => {
+        ajustar: ([
+          umbral = 0.5,
+          ratio = 0.4,
+          salida = 0.3,
+          ataque = 0.49,
+          relajacion = 0.65,
+          rodilla = 0.2,
+        ]) => {
           poner(compresor.threshold, -umbral * 50, contexto);
           poner(compresor.ratio, 1 + ratio * 19, contexto);
           poner(ganancia.gain, 10 ** ((salida * 24) / 20), contexto);
+          poner(compresor.attack, ataqueCompresor(ataque), contexto);
+          poner(compresor.release, relajacionCompresor(relajacion), contexto);
+          poner(compresor.knee, rodilla * 30, contexto);
         },
         destruir: () => {
           entrada.disconnect();
@@ -347,39 +358,99 @@ const montar = (contexto: BaseAudioContext, tipo: TipoEfecto): Montaje => {
     }
 
     case 'delay': {
+      // Normal: un retardo que se realimenta. Ping-pong: dos retardos cruzados, uno por
+      // lado, así cada repetición salta de un altavoz al otro.
       const retardo = contexto.createDelay(8);
       const realimentacion = contexto.createGain();
       const color = contexto.createBiquadFilter();
       color.type = 'lowpass';
-      color.frequency.value = 6000;
       entrada.connect(retardo);
       retardo.connect(color).connect(realimentacion).connect(retardo);
-      const { salida, mezclar } = conMezcla(contexto, entrada, color);
+      const normal = contexto.createGain();
+      color.connect(normal);
+
+      const mono = contexto.createGain();
+      mono.channelCount = 1;
+      mono.channelCountMode = 'explicit';
+      mono.channelInterpretation = 'speakers';
+      const izquierdo = contexto.createDelay(8);
+      const derecho = contexto.createDelay(8);
+      const colorIzquierdo = contexto.createBiquadFilter();
+      const colorDerecho = contexto.createBiquadFilter();
+      colorIzquierdo.type = 'lowpass';
+      colorDerecho.type = 'lowpass';
+      const vueltaIzquierda = contexto.createGain();
+      const vueltaDerecha = contexto.createGain();
+      const union = contexto.createChannelMerger(2);
+      const pingPong = contexto.createGain();
+      entrada.connect(mono).connect(izquierdo);
+      izquierdo.connect(colorIzquierdo);
+      colorIzquierdo.connect(union, 0, 0);
+      colorIzquierdo.connect(vueltaDerecha).connect(derecho);
+      derecho.connect(colorDerecho);
+      colorDerecho.connect(union, 0, 1);
+      colorDerecho.connect(vueltaIzquierda).connect(izquierdo);
+      union.connect(pingPong);
+
+      const procesado = contexto.createGain();
+      normal.connect(procesado);
+      pingPong.connect(procesado);
+      const { salida, mezclar } = conMezcla(contexto, entrada, procesado);
       return {
         entrada,
         salida,
-        ajustar: ([tiempo = 0.6, fb = 0.4, mezcla = 0.35], bpm) => {
-          poner(retardo.delayTime, Math.min(8, segundosDivision(tiempo, bpm)), contexto);
-          poner(realimentacion.gain, fb * 0.92, contexto);
+        ajustar: ([tiempo = 0.6, fb = 0.4, mezcla = 0.35, filtro = 0.826, ping = 0], bpm) => {
+          const segundos = Math.min(8, segundosDivision(tiempo, bpm));
+          const enPingPong = ping >= 0.5;
+          for (const nodo of [retardo, izquierdo, derecho])
+            poner(nodo.delayTime, segundos, contexto);
+          for (const nodo of [realimentacion, vueltaIzquierda, vueltaDerecha])
+            poner(nodo.gain, fb * 0.92, contexto);
+          for (const nodo of [color, colorIzquierdo, colorDerecho])
+            poner(nodo.frequency, frecuenciaLog(filtro), contexto);
+          poner(normal.gain, enPingPong ? 0 : 1, contexto);
+          poner(pingPong.gain, enPingPong ? 1 : 0, contexto);
+          // Apagado, la parte que no suena deja de recibir (no se acumula)
+          poner(mono.gain, enPingPong ? 1 : 0, contexto);
           mezclar(mezcla);
         },
         destruir: () => {
-          for (const nodo of [entrada, retardo, realimentacion, color, salida]) nodo.disconnect();
+          for (const nodo of [
+            entrada,
+            retardo,
+            realimentacion,
+            color,
+            normal,
+            mono,
+            izquierdo,
+            derecho,
+            colorIzquierdo,
+            colorDerecho,
+            vueltaIzquierda,
+            vueltaDerecha,
+            union,
+            pingPong,
+            procesado,
+            salida,
+          ])
+            nodo.disconnect();
         },
       };
     }
 
     case 'reverb': {
+      const preRetardo = contexto.createDelay(1);
       const sala = contexto.createConvolver();
       const tono = contexto.createBiquadFilter();
       tono.type = 'lowpass';
-      entrada.connect(sala).connect(tono);
+      entrada.connect(preRetardo).connect(sala).connect(tono);
       const { salida, mezclar } = conMezcla(contexto, entrada, tono);
       let tamano = -1;
       return {
         entrada,
         salida,
-        ajustar: ([nuevoTamano = 0.5, filtro = 0.7, mezcla = 0.3]) => {
+        ajustar: ([nuevoTamano = 0.5, filtro = 0.7, mezcla = 0.3, pre = 0]) => {
+          poner(preRetardo.delayTime, pre * 0.2, contexto);
           // Regenerar la sala cuesta: solo si el tamaño cambia de verdad
           if (Math.abs(nuevoTamano - tamano) > 0.04) {
             tamano = nuevoTamano;
@@ -389,7 +460,7 @@ const montar = (contexto: BaseAudioContext, tipo: TipoEfecto): Montaje => {
           mezclar(mezcla);
         },
         destruir: () => {
-          for (const nodo of [entrada, sala, tono, salida]) nodo.disconnect();
+          for (const nodo of [entrada, preRetardo, sala, tono, salida]) nodo.disconnect();
         },
       };
     }
@@ -417,12 +488,207 @@ const montar = (contexto: BaseAudioContext, tipo: TipoEfecto): Montaje => {
         },
       };
     }
+
+    case 'eq': {
+      // Paso alto → graves (estantería) → medios 1 y 2 (campana) → agudos (estantería) →
+      // paso bajo. En el centro, cada banda deja el sonido igual.
+      const pasoAlto = contexto.createBiquadFilter();
+      pasoAlto.type = 'highpass';
+      const graves = contexto.createBiquadFilter();
+      graves.type = 'lowshelf';
+      graves.frequency.value = 100;
+      const medios1 = contexto.createBiquadFilter();
+      medios1.type = 'peaking';
+      const medios2 = contexto.createBiquadFilter();
+      medios2.type = 'peaking';
+      const agudos = contexto.createBiquadFilter();
+      agudos.type = 'highshelf';
+      agudos.frequency.value = 8000;
+      const pasoBajo = contexto.createBiquadFilter();
+      pasoBajo.type = 'lowpass';
+      const cadena = [pasoAlto, graves, medios1, medios2, agudos, pasoBajo];
+      entrada.connect(pasoAlto);
+      for (let i = 1; i < cadena.length; i += 1) cadena[i - 1]?.connect(cadena[i] as AudioNode);
+      const nyquist = contexto.sampleRate / 2;
+      return {
+        entrada,
+        salida: pasoBajo,
+        ajustar: ([
+          alto = 0,
+          g = 0.5,
+          f1 = 0.43,
+          m1 = 0.5,
+          f2 = 0.7,
+          m2 = 0.5,
+          a = 0.5,
+          bajo = 1,
+          q = 0.4,
+        ]) => {
+          poner(pasoAlto.frequency, alto < 0.01 ? 10 : frecuenciaLog(alto), contexto);
+          poner(graves.gain, gananciaEqDb(g), contexto);
+          poner(medios1.frequency, frecuenciaLog(f1), contexto);
+          poner(medios1.gain, gananciaEqDb(m1), contexto);
+          poner(medios2.frequency, frecuenciaLog(f2), contexto);
+          poner(medios2.gain, gananciaEqDb(m2), contexto);
+          poner(medios1.Q, anchoEq(q), contexto);
+          poner(medios2.Q, anchoEq(q), contexto);
+          poner(agudos.gain, gananciaEqDb(a), contexto);
+          poner(
+            pasoBajo.frequency,
+            bajo > 0.99 ? nyquist * 0.99 : Math.min(nyquist * 0.99, frecuenciaLog(bajo)),
+            contexto,
+          );
+        },
+        destruir: () => {
+          entrada.disconnect();
+          for (const filtro of cadena) filtro.disconnect();
+        },
+      };
+    }
+
+    case 'limitador': {
+      // Empuje → compresor muy rápido con ratio máximo → recorte suave justo en el techo,
+      // para que nada pase de ahí aunque el compresor llegue tarde.
+      const empuje = contexto.createGain();
+      const compresor = contexto.createDynamicsCompressor();
+      compresor.ratio.value = 20;
+      compresor.knee.value = 0;
+      compresor.attack.value = 0.001;
+      const antesDelTecho = contexto.createGain();
+      const recorte = contexto.createWaveShaper();
+      recorte.curve = curvaRecorte();
+      recorte.oversample = '4x';
+      const techo = contexto.createGain();
+      entrada
+        .connect(empuje)
+        .connect(compresor)
+        .connect(antesDelTecho)
+        .connect(recorte)
+        .connect(techo);
+      return {
+        entrada,
+        salida: techo,
+        ajustar: ([nuevoEmpuje = 0.2, nuevoTecho = 0.9, relajacion = 0.3]) => {
+          const techoDb = -(1 - nuevoTecho) * 10;
+          poner(empuje.gain, 10 ** ((nuevoEmpuje * 18) / 20), contexto);
+          poner(compresor.threshold, techoDb - 1, contexto);
+          poner(compresor.release, relajacionCompresor(relajacion), contexto);
+          poner(antesDelTecho.gain, 10 ** (-techoDb / 20), contexto);
+          poner(techo.gain, 10 ** (techoDb / 20), contexto);
+        },
+        destruir: () => {
+          for (const nodo of [entrada, empuje, compresor, antesDelTecho, recorte, techo])
+            nodo.disconnect();
+        },
+      };
+    }
+
+    case 'saturacion': {
+      // Saturación de cinta: tanh, con el volumen compensado para que no suba sin más
+      const empuje = contexto.createGain();
+      const forma = contexto.createWaveShaper();
+      forma.curve = curvaSaturacion();
+      forma.oversample = '4x';
+      const compensacion = contexto.createGain();
+      const tono = contexto.createBiquadFilter();
+      tono.type = 'lowpass';
+      entrada.connect(empuje).connect(forma).connect(compensacion).connect(tono);
+      const { salida, mezclar } = conMezcla(contexto, entrada, tono);
+      return {
+        entrada,
+        salida,
+        ajustar: ([nuevoEmpuje = 0.3, filtro = 0.8, mezcla = 1]) => {
+          const ganancia = 1 + nuevoEmpuje * 15;
+          poner(empuje.gain, ganancia / 16, contexto);
+          poner(compensacion.gain, 1 / Math.sqrt(ganancia), contexto);
+          poner(tono.frequency, frecuenciaLog(filtro), contexto);
+          mezclar(mezcla);
+        },
+        destruir: () => {
+          for (const nodo of [entrada, empuje, forma, compensacion, tono, salida])
+            nodo.disconnect();
+        },
+      };
+    }
+
+    case 'chorus': {
+      // Dos retardos cortos (uno por lado) que un oscilador lento mueve en contra
+      const separar = contexto.createChannelSplitter(2);
+      const unir = contexto.createChannelMerger(2);
+      const izquierdo = contexto.createDelay(0.1);
+      const derecho = contexto.createDelay(0.1);
+      izquierdo.delayTime.value = 0.015;
+      derecho.delayTime.value = 0.015;
+      const oscilador = contexto.createOscillator();
+      const profundidad = contexto.createGain();
+      const invertida = contexto.createGain();
+      invertida.gain.value = -1;
+      oscilador.connect(profundidad);
+      profundidad.connect(izquierdo.delayTime);
+      profundidad.connect(invertida).connect(derecho.delayTime);
+      oscilador.start();
+      entrada.connect(separar);
+      separar.connect(izquierdo, 0);
+      separar.connect(derecho, 1);
+      izquierdo.connect(unir, 0, 0);
+      derecho.connect(unir, 0, 1);
+      const { salida, mezclar } = conMezcla(contexto, entrada, unir);
+      return {
+        entrada,
+        salida,
+        ajustar: ([velocidad = 0.3, nuevaProfundidad = 0.4, mezcla = 0.5]) => {
+          poner(oscilador.frequency, 0.1 + velocidad * 4.9, contexto);
+          poner(profundidad.gain, nuevaProfundidad * 0.006, contexto);
+          mezclar(mezcla);
+        },
+        destruir: () => {
+          oscilador.stop();
+          for (const nodo of [
+            entrada,
+            separar,
+            unir,
+            izquierdo,
+            derecho,
+            oscilador,
+            profundidad,
+            invertida,
+            salida,
+          ])
+            nodo.disconnect();
+        },
+      };
+    }
   }
 };
 
+/** Recorte suave: lineal hasta 0,9 y se curva hasta quedarse en 1. */
+const curvaRecorte = (): Float32Array<ArrayBuffer> => {
+  const curva = new Float32Array(4096);
+  for (let i = 0; i < curva.length; i += 1) {
+    const x = (i / (curva.length - 1)) * 2 - 1;
+    const signo = Math.sign(x);
+    const absoluto = Math.abs(x);
+    curva[i] = absoluto <= 0.9 ? x : signo * (0.9 + 0.1 * Math.tanh((absoluto - 0.9) / 0.1));
+  }
+  return curva;
+};
+
 /**
- * Una ranura de efecto (bus 1, bus 2 o máster): cambia de efecto sin cortar el sonido que
- * pasa por ella y, apagada, deja pasar el audio tal cual.
+ * tanh entre -16 y 16: el shaper solo lee de -1 a 1, así que la entrada llega dividida
+ * entre 16 y la curva lo deshace.
+ */
+const curvaSaturacion = (): Float32Array<ArrayBuffer> => {
+  const curva = new Float32Array(4096);
+  for (let i = 0; i < curva.length; i += 1) {
+    const x = (i / (curva.length - 1)) * 32 - 16;
+    curva[i] = Math.tanh(x);
+  }
+  return curva;
+};
+
+/**
+ * Una ranura de efecto (un hueco de una pista de la mesa): cambia de efecto sin cortar el
+ * sonido que pasa por ella y, apagada o vacía, deja pasar el audio tal cual.
  */
 export type Ranura = {
   entrada: GainNode;

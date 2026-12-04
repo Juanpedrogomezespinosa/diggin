@@ -5,6 +5,7 @@ import {
   ACCIONES,
   ALTERNABLES,
   CICLABLES,
+  DESTINOS_FADERS_BUSES,
   PASOS_ASISTENTE,
   PROPIEDADES_PAD,
   asignacionDe,
@@ -38,7 +39,12 @@ const clasePequeno = `${claseBoton} !px-2 !py-1 !text-xs`;
 /** Todo lo que se puede asignar a un control, por grupos. */
 const GRUPOS_DESTINOS: { titulo: string; destinos: Destino[] }[] = [
   ...RANURAS_EFECTO.map((ranura) => ({
-    titulo: ranura === 'master' ? 'Máster' : ranura === 'bus1' ? 'Bus 1' : 'Bus 2',
+    titulo:
+      ranura === 'master'
+        ? 'Máster (1.er efecto)'
+        : ranura === 'bus1'
+          ? 'Delay (1.er efecto)'
+          : 'Reverb (1.er efecto)',
     destinos: [
       { tipo: 'efecto', ranura, parametro: 0 },
       { tipo: 'efecto', ranura, parametro: 1 },
@@ -47,6 +53,7 @@ const GRUPOS_DESTINOS: { titulo: string; destinos: Destino[] }[] = [
       { tipo: 'activarEfecto', ranura },
     ] satisfies Destino[],
   })),
+  { titulo: 'Buses de la mesa', destinos: DESTINOS_FADERS_BUSES },
   {
     titulo: 'Pad elegido',
     destinos: PROPIEDADES_PAD.map((propiedad) => ({ tipo: 'padElegido', propiedad })),

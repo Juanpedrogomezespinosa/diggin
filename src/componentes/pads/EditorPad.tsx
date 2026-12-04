@@ -1,5 +1,6 @@
 import { useStore } from '@nanostores/react';
 import { useState } from 'react';
+import { SelectorPista } from '@/componentes/mezcla/SelectorPista';
 import { NavegadorSonidos } from '@/componentes/pads/NavegadorSonidos';
 import { RecortePad } from '@/componentes/pads/RecortePad';
 import { esAudioKit } from '@/lib/secuenciador/kit';
@@ -8,8 +9,6 @@ import { Deslizador } from '@/componentes/ui/controles';
 import { claseBoton, clasePanel } from '@/componentes/ui/clases';
 import {
   BANCOS,
-  BUSES,
-  ETIQUETAS_BUS,
   ETIQUETAS_FILTRO_PAD,
   ETIQUETAS_MODO_DISPARO,
   FILTROS_PAD,
@@ -357,19 +356,12 @@ export const EditorPad = () => {
         </label>
         <label className="space-y-1 text-sm">
           <span className="text-texto-suave">Sale por</span>
-          <select
+          <SelectorPista
+            banco={lugar.banco}
+            indice={lugar.indice}
+            nombreNueva={`${nombrePad(lugar.banco, lugar.indice)} ${pad.muestra?.nombre ?? ''}`.trim()}
             className={claseSelect}
-            value={pad.bus}
-            onChange={(evento) =>
-              cambiar({ bus: BUSES.find((b) => b === evento.target.value) ?? 'ninguno' })
-            }
-          >
-            {BUSES.map((valor) => (
-              <option key={valor} value={valor}>
-                {ETIQUETAS_BUS[valor]}
-              </option>
-            ))}
-          </select>
+          />
         </label>
         <label className="flex items-end gap-2 pb-1 text-sm">
           <input

@@ -1,7 +1,7 @@
 import { useStore } from '@nanostores/react';
 import { useEffect, useState, type DragEvent, type PointerEvent as EventoPuntero } from 'react';
 import { claseBoton, clasePanel } from '@/componentes/ui/clases';
-import { BANCOS, esRecorteCompleto, nombrePad } from '@/lib/pads/formato';
+import { ARRASTRE_PAD, BANCOS, esRecorteCompleto, nombrePad } from '@/lib/pads/formato';
 import { clavePad } from '@/lib/pads/motorPads';
 import { esAudioKit } from '@/lib/secuenciador/kit';
 import {
@@ -28,7 +28,6 @@ import { $proyecto, asignarCorteAPad } from '@/stores/sampler';
 
 /** Tipos de lo que se arrastra sobre un pad. */
 export const ARRASTRE_CORTE = 'application/x-diggin-corte';
-const ARRASTRE_PAD = 'application/x-diggin-pad';
 
 /**
  * Teclado del ordenador como una rejilla de 4 × 4, igual que los pads: la fila de los
@@ -334,7 +333,18 @@ export const RejillaPads = () => {
                       {enSuGrupo ? 'MONO' : `G${pad.grupo}`}
                     </span>
                   )}
-                  {pad.bus !== 'ninguno' && <span>{pad.bus === 'bus1' ? 'B1' : 'B2'}</span>}
+                  {pad.pista !== null && (
+                    <span
+                      title={`Sale por la pista «${
+                        proyecto.pads.mezclador.pistas.find((pista) => pista.id === pad.pista)
+                          ?.nombre ?? ''
+                      }» de la mesa`}
+                    >
+                      M
+                      {proyecto.pads.mezclador.pistas.findIndex((pista) => pista.id === pad.pista) +
+                        1}
+                    </span>
+                  )}
                 </span>
               </button>
             );

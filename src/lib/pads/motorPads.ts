@@ -1,14 +1,9 @@
-import { crearRanura, prepararEfectos, type Ranura } from '@/lib/pads/efectos';
-import {
-  RANURAS_EFECTO,
-  adsrEfectiva,
-  type ConfiguracionPads,
-  type RanuraEfecto,
-  type Variacion,
-} from '@/lib/pads/formato';
+import { crearMotorMezcla } from '@/lib/mezcla/motorMezcla';
+import { prepararEfectos } from '@/lib/pads/efectos';
+import { adsrEfectiva, type ConfiguracionPads, type Variacion } from '@/lib/pads/formato';
 
 // Motor de los pads: cada golpe es una voz (buffer → filtro → envolvente → velocidad →
-// panorama) que va al máster o a un bus de efectos. Todo se programa en el reloj del
+// panorama) que entra en su pista de la mesa de mezclas (o en el máster). Todo se programa en el reloj del
 // AudioContext, así que el Note Repeat cae exacto aunque el hilo principal vaya cargado.
 
 /** Voces a la vez como mucho. Si se pasa, se corta la más antigua. */
@@ -65,7 +60,9 @@ const alReves = (buffer: AudioBuffer): AudioBuffer => {
 };
 
 export type MotorPads = {
-  configurar: (configuracion: ConfiguracionPads, bpm: number) => void;
+  configurar: (configuracion: ConfiguracionPads, bpm: number, solos: ReadonlySet<string>) => void;
+  /** Pico de una pista de la mesa (o del máster), de 0 a 1 o más si satura. */
+  nivel: (pista: string | 'master') => number;
   /** Sonido de cada pad, por su clave. */
   ponerSonido: (clave: string, buffer: AudioBuffer | null) => void;
   tieneSonido: (clave: string) => boolean;
@@ -90,13 +87,7 @@ export const crearMotorPads = async (
   alCambiarSonando: (sonando: ReadonlySet<string>) => void,
 ): Promise<MotorPads> => {
   await prepararEfectos(contexto);
-  const ranuras = Object.fromEntries(
-    RANURAS_EFECTO.map((ranura) => [ranura, crearRanura(contexto)]),
-  ) as Record<RanuraEfecto, Ranura>;
-  // Los buses van al máster y el máster, a los altavoces
-  ranuras.bus1.salida.connect(ranuras.master.entrada);
-  ranuras.bus2.salida.connect(ranuras.master.entrada);
-  ranuras.master.salida.connect(contexto.destination);
+  const mezcla = crearMotorMezcla(contexto);
 
   let configuracion: ConfiguracionPads | null = null;
   const sonidos = new Map<string, AudioBuffer>();
@@ -213,8 +204,7 @@ export const crearMotorPads = async (
     panorama.pan.value = Math.min(1, Math.max(-1, pad.pan + (variacion?.pan ?? 0)));
     envolvente.connect(nivel).connect(panorama);
     nodos.push(nivel, panorama);
-    const destino = pad.bus === 'ninguno' ? ranuras.master.entrada : ranuras[pad.bus].entrada;
-    panorama.connect(destino);
+    panorama.connect(mezcla.entradaDe(pad.pista));
 
     const sostenida = pad.modo !== 'unaVez';
     if (pad.modo === 'bucle') {
@@ -257,12 +247,11 @@ export const crearMotorPads = async (
   };
 
   return {
-    configurar: (nueva, bpm) => {
+    configurar: (nueva, bpm, solos) => {
       configuracion = nueva;
-      for (const ranura of RANURAS_EFECTO) {
-        ranuras[ranura].configurar(nueva.efectos[ranura], nueva.volumenes[ranura], bpm);
-      }
+      mezcla.configurar(nueva.mezclador, bpm, solos);
     },
+    nivel: mezcla.nivel,
     ponerSonido: (clave, buffer) => {
       if (buffer === null) sonidos.delete(clave);
       else sonidos.set(clave, buffer);
@@ -289,6 +278,6 @@ export const crearMotorPads = async (
     },
     ahora: () => contexto.currentTime,
     sonidoDe: (clave) => sonidos.get(clave),
-    salida: ranuras.master.salida,
+    salida: mezcla.salida,
   };
 };

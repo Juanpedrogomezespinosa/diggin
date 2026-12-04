@@ -44,7 +44,7 @@ export const VENTANAS: Record<IdVentana, DatosVentana> = {
   pianoRoll: { titulo: 'Piano roll', tecla: 'F7', porDefecto: ventana(60, 140, 1150, 620) },
   pads: { titulo: 'Pads', tecla: null, porDefecto: ventana(1040, 120, 440, 560, true) },
   editorPad: { titulo: 'Editor del pad', tecla: null, porDefecto: ventana(100, 160, 1100, 560) },
-  efectos: { titulo: 'Efectos', tecla: 'F9', porDefecto: ventana(140, 180, 1100, 560) },
+  efectos: { titulo: 'Mezclador', tecla: 'F9', porDefecto: ventana(100, 150, 1300, 600) },
   transporte: {
     titulo: 'Grabación, cuantización y MPD',
     tecla: null,

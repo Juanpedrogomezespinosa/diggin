@@ -4,7 +4,7 @@ import { Mensaje } from '@/componentes/Mensaje';
 import { CabeceraPads } from '@/componentes/pads/CabeceraPads';
 import { CortesPads } from '@/componentes/pads/CortesPads';
 import { EditorPad } from '@/componentes/pads/EditorPad';
-import { PanelEfectos } from '@/componentes/pads/PanelEfectos';
+import { MesaMezclas } from '@/componentes/mezcla/MesaMezclas';
 import { PanelInterpretacion } from '@/componentes/pads/PanelInterpretacion';
 import { PanelMidi } from '@/componentes/pads/PanelMidi';
 import { PanelResampleo } from '@/componentes/pads/PanelResampleo';
@@ -59,7 +59,9 @@ const claseEnlace =
     <PanelInterpretacion client:only="react" />
     <PanelResampleo client:only="react" />
     <EditorPad client:only="react" />
-    <PanelEfectos client:only="react" />
+    <section class="h-[520px] rounded-xl border border-borde bg-panel">
+      <MesaMezclas client:only="react" />
+    </section>
     <PanelMidi client:only="react" />
     <Mensaje client:only="react" />
   </main>

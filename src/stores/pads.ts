@@ -5,37 +5,34 @@ import { obtenerContexto } from '@/lib/audio/motor';
 import type { Sonido } from '@/lib/editor/operaciones';
 import {
   BANCOS,
-  BUSES,
   DIVISIONES_REPEAT,
   FILTROS_PAD,
   GRUPOS_CORTE,
-  LIMITES_PAD,
   MODOS_DISPARO,
   PADS_POR_BANCO,
   RECORTE_COMPLETO,
   RECORTE_MINIMO,
   adsrEfectiva,
   ajustesDe,
-  crearEfecto,
   frecuenciaLog,
   nombrePad,
   variacion16Niveles,
   type Adsr,
   type AjustesPad,
   type ConfiguracionPads,
-  type Efecto,
   type MuestraPad,
   type Pad,
   type Parametro16Niveles,
-  type RanuraEfecto,
   type RecortePad,
-  type TipoEfecto,
 } from '@/lib/pads/formato';
 import { clavePad, crearMotorPads, type MotorPads } from '@/lib/pads/motorPads';
 import {
   MAPA_POR_DEFECTO,
   MMC,
   PASOS_ASISTENTE,
+  DESTINOS_FADERS_ANTIGUOS,
+  DESTINOS_FADERS_BUSES,
+  asignacionDe,
   asignar,
   describirControl,
   describirDestino,
@@ -71,6 +68,12 @@ import {
   type IdSonidoKit,
 } from '@/lib/secuenciador/kit';
 import { mostrarMensaje } from '@/stores/interfaz';
+import {
+  $solosMezcla,
+  cambiarEfectoRanura,
+  cambiarVolumen,
+  cambiarVolumenRanura,
+} from '@/stores/mezcla';
 import {
   $idProyecto,
   $proyecto,
@@ -364,23 +367,8 @@ export const cambiarAdsrBanco = (banco: number, adsr: Adsr | null): void =>
 export const cambiarAdsrGlobal = (adsr: Adsr): void =>
   cambiarPads((pads) => ({ ...pads, adsrGlobal: adsr }));
 
-export const cambiarEfecto = (ranura: RanuraEfecto, cambio: (efecto: Efecto) => Efecto): void =>
-  cambiarPads((pads) => ({
-    ...pads,
-    efectos: { ...pads.efectos, [ranura]: cambio(pads.efectos[ranura]) },
-  }));
-
-export const cambiarTipoEfecto = (ranura: RanuraEfecto, tipo: TipoEfecto): void =>
-  cambiarEfecto(ranura, () => crearEfecto(tipo));
-
-export const cambiarVolumenRanura = (ranura: RanuraEfecto, db: number): void =>
-  cambiarPads((pads) => ({
-    ...pads,
-    volumenes: {
-      ...pads.volumenes,
-      [ranura]: Math.min(LIMITES_PAD.volumen.maximo, Math.max(LIMITES_PAD.volumen.minimo, db)),
-    },
-  }));
+/** Pico de una pista de la mesa (o del máster), para los medidores. */
+export const nivelMezcla = (pista: string | 'master'): number => motor?.nivel(pista) ?? 0;
 
 // --- Motor y sonidos ---
 
@@ -564,14 +552,17 @@ export const rehacerPads = (): void => {
 
 let ultimaConfiguracion: ConfiguracionPads | null = null;
 let ultimoBpm = 0;
+let ultimosSolos: ReadonlySet<string> | null = null;
 
 const alCambiarProyecto = (proyecto: Proyecto | null): void => {
   if (proyecto === null || motor === null) return;
   const bpm = bpmDe(proyecto);
-  if (proyecto.pads !== ultimaConfiguracion || bpm !== ultimoBpm) {
+  const solos = $solosMezcla.get();
+  if (proyecto.pads !== ultimaConfiguracion || bpm !== ultimoBpm || solos !== ultimosSolos) {
     ultimaConfiguracion = proyecto.pads;
     ultimoBpm = bpm;
-    motor.configurar(proyecto.pads, bpm);
+    ultimosSolos = solos;
+    motor.configurar(proyecto.pads, bpm, solos);
   }
   void sincronizarSonidos(proyecto);
   actualizarVinculos(proyecto);
@@ -586,6 +577,7 @@ export const arrancarPaginaPads = async (): Promise<void> => {
   }
   $proyecto.subscribe(apuntarHistorial);
   $proyecto.subscribe(alCambiarProyecto);
+  $solosMezcla.subscribe(() => alCambiarProyecto($proyecto.get()));
   await arrancarPads();
   window.setInterval(programar, INTERVALO_PROGRAMADOR_MS);
   void conectarMidi(false);
@@ -873,6 +865,24 @@ const guardarMapa = (mapa: MapaMidi): void => {
   escribirJson(CLAVE_MAPA, mapa);
 };
 
+/**
+ * Si los faders del banco A ya estaban aprendidos con el asistente (llevaban el Bus 2),
+ * pasan a los buses de la mesa sin volver a aprenderlos. Devuelve cuántos ha cambiado.
+ */
+export const faderesABuses = (): number => {
+  let mapa = $mapa.get();
+  let cambiados = 0;
+  DESTINOS_FADERS_ANTIGUOS.forEach((antiguo, indice) => {
+    const asignacion = asignacionDe(mapa, antiguo);
+    const nuevo = DESTINOS_FADERS_BUSES[indice];
+    if (asignacion === undefined || nuevo === undefined) return;
+    mapa = asignar(mapa, asignacion.control, nuevo);
+    cambiados += 1;
+  });
+  if (cambiados > 0) guardarMapa(mapa);
+  return cambiados;
+};
+
 const refrescarDispositivos = (): void => {
   if (acceso === null) return;
   const entradas = [...acceso.inputs.values()].map((entrada) => entrada.name ?? 'Entrada MIDI');
@@ -1099,18 +1109,23 @@ const aplicarDestino = (
       return;
     }
     case 'efecto':
-      cambiarEfecto(destino.ranura, (efecto) => {
-        const parametros: [number, number, number] = [...efecto.parametros];
-        if (destino.parametro >= 0 && destino.parametro < 3) parametros[destino.parametro] = valor;
-        return { ...efecto, parametros };
-      });
+      cambiarEfectoRanura(destino.ranura, (efecto) => ({
+        ...efecto,
+        parametros: efecto.parametros.map((actual, indice) =>
+          indice === destino.parametro ? valor : actual,
+        ),
+      }));
       return;
     case 'volumenRanura':
       cambiarVolumenRanura(destino.ranura, desdeFader(valor));
       return;
+    case 'volumenPista':
+      if ($proyecto.get()?.pads.mezclador.pistas.some((pista) => pista.id === destino.pista))
+        cambiarVolumen(destino.pista, desdeFader(valor));
+      return;
     case 'activarEfecto':
       boton(() =>
-        cambiarEfecto(destino.ranura, (efecto) => ({ ...efecto, activo: !efecto.activo })),
+        cambiarEfectoRanura(destino.ranura, (efecto) => ({ ...efecto, activo: !efecto.activo })),
       );
       return;
     case 'padElegido':
@@ -1134,8 +1149,14 @@ const aplicarDestino = (
               return { ...pad, modo: ciclar(MODOS_DISPARO, pad.modo) };
             case 'filtro':
               return { ...pad, filtro: ciclar(FILTROS_PAD, pad.filtro) };
-            case 'bus':
-              return { ...pad, bus: ciclar(BUSES, pad.bus) };
+            case 'bus': {
+              // Máster → cada pista de la mesa → máster
+              const pistas = [
+                null,
+                ...($proyecto.get()?.pads.mezclador.pistas.map((pista) => pista.id) ?? []),
+              ];
+              return { ...pad, pista: ciclar(pistas, pad.pista) };
+            }
             case 'grupo':
               return { ...pad, grupo: (pad.grupo + 1) % (GRUPOS_CORTE + 1) };
           }
