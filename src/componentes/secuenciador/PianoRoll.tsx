@@ -39,10 +39,14 @@ import {
   type Nota,
 } from '@/lib/secuenciador/formato';
 import { $padElegido, muestraVigente, pulsarPad, soltarPad } from '@/stores/pads';
+import { SelectorOctava } from '@/componentes/instrumentos/SelectorOctava';
+import { TECLAS_OCTAVA, TECLAS_PIANO } from '@/lib/instrumentos/tecladoPc';
 import {
   $instrumentoElegido,
+  $notasEnDirecto,
   elegirInstrumento,
   soltarEnDirecto,
+  tecladoPianoActivo,
   tocarEnDirecto,
 } from '@/stores/instrumentos';
 import { $proyecto } from '@/stores/sampler';
@@ -55,7 +59,7 @@ import {
   cuantizarPatron,
   posicionEnPatron,
 } from '@/stores/secuenciador';
-import { tecladoDe } from '@/stores/ventanas';
+import { $altoBarra, tecladoDe } from '@/stores/ventanas';
 
 const clasePequeno = `${claseBoton} !px-2 !py-1 !text-xs`;
 const claseSelect = 'rounded-md border border-borde-fuerte bg-fondo px-2 py-1 text-xs';
@@ -155,6 +159,8 @@ export const PianoRoll = () => {
   const proyecto = useStore($proyecto);
   const elegido = useStore($padElegido);
   const instrumento = useStore($instrumentoElegido);
+  const enDirecto = useStore($notasEnDirecto);
+  const altoBarra = useStore($altoBarra);
   // Lo que se edita: el instrumento elegido o, si no hay, el pad elegido
   const canal = proyecto?.secuenciador.canales.find((otro) => otro.id === instrumento);
   const banco = canal?.banco ?? elegido.banco;
@@ -233,7 +239,14 @@ export const PianoRoll = () => {
       } else if (evento.key === 'Escape' && completa) {
         evento.preventDefault();
         setCompleta(false);
-      } else if (evento.code === 'KeyP' && !evento.metaKey && !evento.ctrlKey && !evento.altKey) {
+      } else if (
+        evento.code === 'KeyP' &&
+        !evento.metaKey &&
+        !evento.ctrlKey &&
+        !evento.altKey &&
+        // Con un instrumento, la P es una tecla del piano
+        !tecladoPianoActivo()
+      ) {
         evento.preventDefault();
         setCompleta((actual) => !actual);
       }
@@ -499,6 +512,14 @@ export const PianoRoll = () => {
 
   const alTeclado = (evento: KeyboardEvent<HTMLDivElement>): void => {
     const mando = evento.metaKey || evento.ctrlKey;
+    // Con un instrumento, las teclas de piano y de octava tocan (las recoge el teclado global)
+    if (
+      !mando &&
+      !evento.altKey &&
+      tecladoPianoActivo() &&
+      (TECLAS_PIANO[evento.code] !== undefined || TECLAS_OCTAVA[evento.code] !== undefined)
+    )
+      return;
     const pasoTeclado = pasoIman > 0 ? pasoIman : 1;
     if ((evento.key === 'Delete' || evento.key === 'Backspace') && seleccion.size > 0) {
       borrarNotas(banco, seleccion);
@@ -584,9 +605,12 @@ export const PianoRoll = () => {
       aria-labelledby="titulo-piano-roll"
       className={
         completa
-          ? 'fixed inset-0 z-50 flex flex-col gap-2 bg-fondo p-4'
+          ? 'fixed inset-x-0 bottom-0 z-50 flex flex-col gap-2 bg-fondo p-4'
           : `${clasePanel} flex flex-col gap-2 !space-y-0`
       }
+      // A pantalla completa, por debajo de la barra del estudio (sin taparla ni chocar con ella)
+      style={completa ? { top: altoBarra } : undefined}
+      data-completa={completa ? '' : undefined}
     >
       <div className="flex flex-wrap items-center gap-2">
         <h2 id="titulo-piano-roll" className="text-lg font-semibold">
@@ -608,6 +632,7 @@ export const PianoRoll = () => {
             Ver el pad {nombrePad(elegido.banco, elegido.indice)}
           </button>
         )}
+        {canal !== undefined && <SelectorOctava />}
         <button
           type="button"
           className={`${clasePequeno} ml-auto ${generando ? '!border-acento !bg-acento/25' : ''}`}
@@ -823,6 +848,7 @@ export const PianoRoll = () => {
                 const nota = notaRaiz + tono;
                 const negra = esTeclaNegra(nota);
                 const raiz = tono === 0;
+                const suena = canal !== undefined && enDirecto.get(canal.id)?.has(nota) === true;
                 // Línea más marcada entre Si y Do y entre Mi y Fa (donde no hay tecla negra)
                 const corte = ((nota % 12) + 12) % 12 === 0 || ((nota % 12) + 12) % 12 === 5;
                 return (
@@ -843,7 +869,7 @@ export const PianoRoll = () => {
                     {negra ? (
                       <span
                         className={`flex h-full w-[68%] items-center justify-end rounded-r-sm pr-1 font-mono leading-none text-white ${
-                          raiz ? 'bg-acento' : 'bg-neutral-800'
+                          suena ? 'bg-sky-500' : raiz ? 'bg-acento' : 'bg-neutral-800'
                         }`}
                         style={{ fontSize: textoLetra }}
                       >
@@ -852,7 +878,11 @@ export const PianoRoll = () => {
                     ) : (
                       <span
                         className={`flex h-full w-full items-center justify-end pr-1 font-mono leading-none ${
-                          raiz ? 'bg-acento text-white' : 'text-neutral-700'
+                          suena
+                            ? 'bg-sky-400 text-white'
+                            : raiz
+                              ? 'bg-acento text-white'
+                              : 'text-neutral-700'
                         } ${((nota % 12) + 12) % 12 === 0 ? 'font-bold' : ''}`}
                         style={{ fontSize: textoLetra }}
                       >

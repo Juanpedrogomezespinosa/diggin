@@ -29,7 +29,13 @@ import type { Proyecto } from '@/lib/proyecto/formato';
 import { mostrarMensaje } from '@/stores/interfaz';
 import { $motorListo, entradaMezcla, muestraVigente, type Lugar } from '@/stores/pads';
 import { $proyecto, cambiarSecuenciador, sonidoDeTramo } from '@/stores/sampler';
-import { abrirVentana } from '@/stores/ventanas';
+import { abrirVentana, tecladoDe, ventanaDelante } from '@/stores/ventanas';
+import {
+  NOTA_TECLA_Z,
+  OCTAVAS_TECLADO_PC,
+  TECLAS_OCTAVA,
+  TECLAS_PIANO,
+} from '@/lib/instrumentos/tecladoPc';
 
 // Instrumentos del estudio: una instancia del plugin por canal del Channel Rack, conectada
 // a su pista de la mesa (volumen y paneo del canal por medio). Se tocan en directo (MPD en
@@ -211,6 +217,69 @@ export const arrancarInstrumentos = (): void => {
     if (listo) sincronizar($proyecto.get());
   });
   $proyecto.subscribe(sincronizar);
+  arrancarTecladoPc();
+};
+
+// --- Teclado del ordenador como piano ---
+
+/** Sube o baja la octava del teclado del ordenador (botones y teclas). */
+export const cambiarOctavaTecladoPc = (cambio: number): void =>
+  $octavaTecladoPc.set(
+    Math.min(
+      OCTAVAS_TECLADO_PC.maximo,
+      Math.max(OCTAVAS_TECLADO_PC.minimo, $octavaTecladoPc.get() + cambio),
+    ),
+  );
+
+/**
+ * El teclado del ordenador toca el instrumento elegido cuando está delante su ventana o el
+ * piano roll con ese instrumento (como en FL). Si no, las letras son de los pads.
+ */
+export const tecladoPianoActivo = (): boolean => {
+  const id = $instrumentoElegido.get();
+  if (id === null || canalDe(id) === undefined) return false;
+  return tecladoDe('instrumento') || ventanaDelante() === 'pianoRoll';
+};
+
+const esCampoDeTexto = (objetivo: EventTarget | null): boolean =>
+  objetivo instanceof HTMLElement &&
+  (objetivo.isContentEditable || ['INPUT', 'SELECT', 'TEXTAREA'].includes(objetivo.tagName));
+
+/** Teclas del ordenador que están sonando (código de la tecla → canal). */
+const teclasPc = new Map<string, string>();
+
+const soltarTeclasPc = (): void => {
+  for (const codigo of teclasPc.keys()) soltarEnDirecto(`pc:${codigo}`);
+  teclasPc.clear();
+};
+
+const arrancarTecladoPc = (): void => {
+  window.addEventListener('keydown', (evento) => {
+    if (evento.metaKey || evento.ctrlKey || evento.altKey || esCampoDeTexto(evento.target)) return;
+    if (!tecladoPianoActivo()) return;
+    const octava = TECLAS_OCTAVA[evento.code];
+    if (octava !== undefined) {
+      evento.preventDefault();
+      if (!evento.repeat) cambiarOctavaTecladoPc(octava);
+      return;
+    }
+    const semitonos = TECLAS_PIANO[evento.code];
+    const id = $instrumentoElegido.get();
+    if (semitonos === undefined || id === null) return;
+    evento.preventDefault();
+    if (evento.repeat || teclasPc.has(evento.code)) return;
+    const nota = NOTA_TECLA_Z + $octavaTecladoPc.get() * 12 + semitonos;
+    tocarEnDirecto(`pc:${evento.code}`, id, nota, evento.shiftKey ? 127 : 100);
+    teclasPc.set(evento.code, id);
+  });
+  window.addEventListener('keyup', (evento) => {
+    if (!teclasPc.has(evento.code)) return;
+    soltarEnDirecto(`pc:${evento.code}`);
+    teclasPc.delete(evento.code);
+  });
+  window.addEventListener('blur', soltarTeclasPc);
+  // Al cambiar de instrumento, que no se quede ninguna nota colgada
+  $instrumentoElegido.subscribe(soltarTeclasPc);
 };
 
 /** Vuelve a intentar preparar un canal que falló (por ejemplo, sin conexión). */

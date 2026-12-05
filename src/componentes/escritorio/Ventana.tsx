@@ -149,8 +149,9 @@ export const Ventana = ({
           </button>
         </span>
       </div>
-      {/* Los paneles de dentro pierden su marco: ya lo pone la ventana */}
-      <div className="min-h-0 flex-1 overflow-auto [&>section]:!rounded-none [&>section]:!border-0 [&>section]:!bg-transparent">
+      {/* Los paneles de dentro pierden su marco: ya lo pone la ventana (salvo a pantalla
+          completa, que necesitan su fondo para tapar lo de detrás) */}
+      <div className="min-h-0 flex-1 overflow-auto [&>section]:!rounded-none [&>section]:!border-0 [&>section:not([data-completa])]:!bg-transparent">
         {children}
       </div>
       {!estado.maximizada && (

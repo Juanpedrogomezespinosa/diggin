@@ -171,6 +171,13 @@ export const ventanaConTeclado = (): IdVentana | null => {
   return delante !== undefined && VENTANAS_CON_TECLADO.includes(delante) ? delante : null;
 };
 
+/** La ventana abierta que está delante (o null si no hay o están escondidas). */
+export const ventanaDelante = (): IdVentana | null => {
+  if ($ventanasOcultas.get()) return null;
+  const ventanas = $ventanas.get();
+  return [...$ordenVentanas.get()].reverse().find((id) => ventanas[id].abierta) ?? null;
+};
+
 /** Si las teclas son de esa ventana (null: del secuenciador, los pads y la mesa). */
 export const tecladoDe = (id: IdVentana | null): boolean => ventanaConTeclado() === id;
 

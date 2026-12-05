@@ -1,18 +1,12 @@
 import { useStore } from '@nanostores/react';
-import { useEffect } from 'react';
 import { TecladoPiano } from '@/componentes/instrumentos/TecladoPiano';
 import { SelectorPista } from '@/componentes/mezcla/SelectorPista';
 import { Ruleta } from '@/componentes/ui/Ruleta';
 import { claseBoton, claseInput } from '@/componentes/ui/clases';
 import { definicionDe } from '@/lib/instrumentos/catalogo';
 import type { FuenteSampler } from '@/lib/instrumentos/formato';
-import {
-  NOTA_TECLA_Z,
-  OCTAVAS_TECLADO_PC,
-  TECLAS_PIANO,
-  TECLA_OCTAVA_ABAJO,
-  TECLA_OCTAVA_ARRIBA,
-} from '@/lib/instrumentos/tecladoPc';
+import { NOTA_TECLA_Z } from '@/lib/instrumentos/tecladoPc';
+import { SelectorOctava } from '@/componentes/instrumentos/SelectorOctava';
 import {
   NOMBRES_CATEGORIA,
   completarParametros,
@@ -39,19 +33,13 @@ import {
   ponerFuenteSampler,
   reintentarCanal,
   renombrarCanal,
-  soltarEnDirecto,
-  tocarEnDirecto,
 } from '@/stores/instrumentos';
 import { muestraVigente } from '@/stores/pads';
 import { $proyecto } from '@/stores/sampler';
-import { abrirVentana, tecladoDe } from '@/stores/ventanas';
+import { abrirVentana } from '@/stores/ventanas';
 
 const clasePequeno = `${claseBoton} !px-2 !py-1 !text-xs`;
 const SIN_NOTAS: ReadonlySet<number> = new Set();
-
-const esCampoDeTexto = (objetivo: EventTarget | null): boolean =>
-  objetivo instanceof HTMLElement &&
-  (objetivo.isContentEditable || ['INPUT', 'SELECT', 'TEXTAREA'].includes(objetivo.tagName));
 
 /** Un control del plugin: ruleta, botones de opciones o interruptor. */
 const Control = ({
@@ -162,53 +150,6 @@ export const PanelInstrumento = () => {
   const fuentes = useFuentesSampler();
   const enDirecto = useStore($notasEnDirecto);
   const canal = proyecto?.secuenciador.canales.find((otro) => otro.id === id);
-
-  // Teclado del ordenador como piano, con la ventana del instrumento delante
-  useEffect(() => {
-    if (canal === undefined) return;
-    const idCanal = canal.id;
-    const notasPc = new Map<string, number>();
-    const alPulsar = (evento: KeyboardEvent): void => {
-      if (!tecladoDe('instrumento') || esCampoDeTexto(evento.target)) return;
-      if (evento.metaKey || evento.ctrlKey || evento.altKey) return;
-      if (evento.code === TECLA_OCTAVA_ABAJO || evento.code === TECLA_OCTAVA_ARRIBA) {
-        evento.preventDefault();
-        const cambio = evento.code === TECLA_OCTAVA_ABAJO ? -1 : 1;
-        $octavaTecladoPc.set(
-          Math.min(
-            OCTAVAS_TECLADO_PC.maximo,
-            Math.max(OCTAVAS_TECLADO_PC.minimo, $octavaTecladoPc.get() + cambio),
-          ),
-        );
-        return;
-      }
-      const semitonos = TECLAS_PIANO[evento.code];
-      if (semitonos === undefined) return;
-      evento.preventDefault();
-      if (evento.repeat || notasPc.has(evento.code)) return;
-      const nota = NOTA_TECLA_Z + $octavaTecladoPc.get() * 12 + semitonos;
-      tocarEnDirecto(`pc:${evento.code}`, idCanal, nota, evento.shiftKey ? 127 : 100);
-      notasPc.set(evento.code, nota);
-    };
-    const alSoltar = (evento: KeyboardEvent): void => {
-      if (!notasPc.has(evento.code)) return;
-      soltarEnDirecto(`pc:${evento.code}`);
-      notasPc.delete(evento.code);
-    };
-    const soltarTodas = (): void => {
-      for (const codigo of notasPc.keys()) soltarEnDirecto(`pc:${codigo}`);
-      notasPc.clear();
-    };
-    window.addEventListener('keydown', alPulsar);
-    window.addEventListener('keyup', alSoltar);
-    window.addEventListener('blur', soltarTodas);
-    return () => {
-      soltarTodas();
-      window.removeEventListener('keydown', alPulsar);
-      window.removeEventListener('keyup', alSoltar);
-      window.removeEventListener('blur', soltarTodas);
-    };
-  }, [canal?.id]);
 
   if (proyecto === null) return null;
   const canales = proyecto.secuenciador.canales;
@@ -398,6 +339,7 @@ export const PanelInstrumento = () => {
 
       <div className="mt-auto space-y-1">
         <div className="flex flex-wrap items-center gap-2 text-xs">
+          <SelectorOctava />
           <label className="flex items-center gap-1">
             <span className="text-texto-suave">Acorde</span>
             <select
@@ -428,9 +370,8 @@ export const PanelInstrumento = () => {
           />
         </div>
         <p className="text-[11px] text-texto-suave">
-          Teclado del ordenador (con esta ventana delante): Z S X D C V… y Q 2 W 3 E R… · - y =
-          cambian de octava (ahora {octava > 0 ? '+' : ''}
-          {octava}) · Mayús: fuerte · MPD en modo teclado: los 16 pads tocan este instrumento ·{' '}
+          Teclado del ordenador (con esta ventana o el piano roll delante): Z S X D C V… y Q 2 W 3 E
+          R… · Mayús: fuerte · MPD en modo teclado: los 16 pads tocan este instrumento ·{' '}
           {definicion.origen}
         </p>
       </div>

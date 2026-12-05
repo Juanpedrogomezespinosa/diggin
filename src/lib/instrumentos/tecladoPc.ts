@@ -46,6 +46,13 @@ export const TECLAS_PIANO: Readonly<Record<string, number>> = {
 export const NOTA_TECLA_Z = 48;
 export const OCTAVAS_TECLADO_PC = { minimo: -3, maximo: 4 } as const;
 
-/** Teclas que bajan y suben la octava. */
-export const TECLA_OCTAVA_ABAJO = 'Minus';
-export const TECLA_OCTAVA_ARRIBA = 'Equal';
+/**
+ * Teclas que bajan y suben la octava: las dos de la derecha del 0 (en un teclado español,
+ * ' y ¡) y el - y el + del teclado numérico.
+ */
+export const TECLAS_OCTAVA: Readonly<Record<string, -1 | 1>> = {
+  Minus: -1,
+  Equal: 1,
+  NumpadSubtract: -1,
+  NumpadAdd: 1,
+};
