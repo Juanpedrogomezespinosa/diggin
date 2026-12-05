@@ -1,5 +1,12 @@
 import { crearAleatorio } from '@/lib/aleatorio';
-import { crearId, type DatosNota, type Nota } from '@/lib/secuenciador/formato';
+import {
+  crearId,
+  datosDeFila,
+  esDeFila,
+  type DatosNota,
+  type Fila,
+  type Nota,
+} from '@/lib/secuenciador/formato';
 import { normalizar } from '@/lib/texto';
 
 // Herramientas de patrón del Channel Rack: desplazar, duplicar, rellenar cada N pasos,
@@ -10,10 +17,10 @@ export const desplazarNotas = (
   notas: readonly Nota[],
   largo: number,
   pasos: number,
-  fila: number | null,
+  fila: Fila | null,
 ): Nota[] =>
   notas.map((nota) =>
-    fila !== null && nota.fila !== fila
+    fila !== null && !esDeFila(nota, fila)
       ? nota
       : { ...nota, inicio: (((nota.inicio + pasos) % largo) + largo) % largo },
   );
@@ -27,10 +34,10 @@ export const duplicarNotas = (notas: readonly Nota[], largo: number): Nota[] => 
 ];
 
 /** Un golpe cada `cada` pasos en la fila (el «Fill each» de FL), desde `desde`. */
-export const rellenarCada = (fila: number, largo: number, cada: number, desde = 0): DatosNota[] => {
+export const rellenarCada = (fila: Fila, largo: number, cada: number, desde = 0): DatosNota[] => {
   const datos: DatosNota[] = [];
   for (let paso = desde; paso < largo; paso += Math.max(1, cada))
-    datos.push({ fila, inicio: paso, duracion: 1, tono: 0, velocidad: 100 });
+    datos.push({ ...datosDeFila(fila), inicio: paso, duracion: 1, tono: 0, velocidad: 100 });
   return datos;
 };
 

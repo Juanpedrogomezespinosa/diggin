@@ -1,3 +1,4 @@
+import { TONO_INSTRUMENTO, type CanalInstrumento } from '@/lib/instrumentos/formato';
 import { BANCOS, PADS_POR_BANCO } from '@/lib/pads/formato';
 
 // Secuenciador (/secuenciador), mezcla de FL Studio y Maschine: cada banco de pads es un
@@ -66,13 +67,18 @@ export const cuantizarPosicion = (
 
 export type Nota = {
   id: string;
-  /** Pad del grupo (0 a 15). */
+  /** Pad del grupo (0 a 15). En las notas de un canal de instrumento, -1. */
   fila: number;
+  /** Canal de instrumento al que pertenece (su id), o null si es de un pad. */
+  canal: string | null;
   /** Dónde empieza, en pasos (semicorcheas) con decimales: puede caer fuera de la rejilla. */
   inicio: number;
   /** Cuánto dura, en pasos. En "Una vez" el pad suena entero igualmente. */
   duracion: number;
-  /** Semitonos sobre el tono del pad (piano roll y modo teclado). */
+  /**
+   * Semitonos sobre el tono del pad (piano roll y modo teclado). En un instrumento, sobre
+   * el Do central.
+   */
   tono: number;
   /** 1 a 127. */
   velocidad: number;
@@ -87,8 +93,31 @@ export type Nota = {
 };
 
 /** Lo que hace falta para crear una nota: los parámetros extra tienen valor por defecto. */
-export type DatosNota = Omit<Nota, 'id' | 'probabilidad' | 'ratchet' | 'paneo' | 'brillo'> &
-  Partial<Pick<Nota, 'probabilidad' | 'ratchet' | 'paneo' | 'brillo'>>;
+export type DatosNota = Omit<
+  Nota,
+  'id' | 'canal' | 'probabilidad' | 'ratchet' | 'paneo' | 'brillo'
+> &
+  Partial<Pick<Nota, 'canal' | 'probabilidad' | 'ratchet' | 'paneo' | 'brillo'>>;
+
+/**
+ * Una fila del Channel Rack: un pad del grupo (su índice) o un canal de instrumento (su id).
+ * El rack, el piano roll y las herramientas trabajan sobre filas.
+ */
+export type Fila = number | string;
+
+export const esDeFila = (nota: Nota, fila: Fila): boolean =>
+  typeof fila === 'string' ? nota.canal === fila : nota.canal === null && nota.fila === fila;
+
+/** Los campos de una nota nueva que dicen a qué fila pertenece. */
+export const datosDeFila = (fila: Fila): { fila: number; canal: string | null } =>
+  typeof fila === 'string' ? { fila: -1, canal: fila } : { fila, canal: null };
+
+/** Fila a la que pertenece una nota. */
+export const filaDeNota = (nota: Nota): Fila => nota.canal ?? nota.fila;
+
+/** Hasta dónde llega el tono de una nota: los pads ±2 octavas; los instrumentos, Do0 a Do8. */
+export const limitesTono = (fila: Fila): { minimo: number; maximo: number } =>
+  typeof fila === 'string' ? TONO_INSTRUMENTO : TONO_NOTA;
 
 /** Parámetros de cada nota que se editan en el carril de abajo del rack y del piano roll. */
 export const PARAMETROS_NOTA = [
@@ -176,6 +205,8 @@ export type ConfiguracionSecuenciador = {
   pistas: Pista[];
   /** «patron»: suenan los patrones activos en bucle. «cancion»: suena la playlist. */
   modo: ModoSecuenciador;
+  /** Canales de instrumento (sinte, piano, sampler…) de todos los grupos. */
+  canales: CanalInstrumento[];
 };
 
 export const MODOS_SECUENCIADOR = ['patron', 'cancion'] as const;
@@ -225,6 +256,7 @@ export const crearPatron = (banco: number, nombre: string): Patron => ({
 
 export const crearNota = (datos: DatosNota): Nota => ({
   id: crearId(),
+  canal: null,
   probabilidad: 100,
   ratchet: 1,
   paneo: 0,
@@ -236,11 +268,11 @@ export const crearNota = (datos: DatosNota): Nota => ({
 export const pasoDeNota = (nota: Nota, largo: number): number =>
   ((Math.round(nota.inicio) % largo) + largo) % largo;
 
-/** Notas de una casilla del Channel Rack: las del pad que caen más cerca de ese paso. */
-export const notasEnCasilla = (patron: Patron, fila: number, paso: number): Nota[] =>
+/** Notas de una casilla del Channel Rack: las de la fila que caen más cerca de ese paso. */
+export const notasEnCasilla = (patron: Patron, fila: Fila, paso: number): Nota[] =>
   patron.notas.filter(
     (nota) =>
-      nota.fila === fila &&
+      esDeFila(nota, fila) &&
       nota.inicio < patron.largo + 0.5 &&
       pasoDeNota(nota, patron.largo) === paso,
   );
@@ -273,7 +305,14 @@ export const crearConfiguracionSecuenciador = (): ConfiguracionSecuenciador => (
   clips: [],
   pistas: crearPistas(),
   modo: 'patron',
+  canales: [],
 });
+
+/** Canales de instrumento de un grupo, en su orden. */
+export const canalesDeGrupo = (
+  configuracion: ConfiguracionSecuenciador,
+  banco: number,
+): CanalInstrumento[] => configuracion.canales.filter((canal) => canal.banco === banco);
 
 // --- Playlist ---
 

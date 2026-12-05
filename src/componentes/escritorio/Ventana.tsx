@@ -26,7 +26,16 @@ type Arrastre =
  * desde la esquina, se maximiza con doble clic y pasa al frente al tocarla. Cerrada,
  * su contenido sigue montado (escondido), para que no pierda su estado.
  */
-export const Ventana = ({ id, children }: { id: IdVentana; children: ReactNode }) => {
+export const Ventana = ({
+  id,
+  titulo,
+  children,
+}: {
+  id: IdVentana;
+  /** Título propio (la ventana de un instrumento lleva el nombre del canal). */
+  titulo?: string;
+  children: ReactNode;
+}) => {
   const ventanas = useStore($ventanas);
   const orden = useStore($ordenVentanas);
   const ocultas = useStore($ventanasOcultas);
@@ -90,7 +99,7 @@ export const Ventana = ({ id, children }: { id: IdVentana; children: ReactNode }
   return (
     <div
       role="dialog"
-      aria-label={datos.titulo}
+      aria-label={titulo ?? datos.titulo}
       aria-hidden={!visible}
       onPointerDownCapture={() => alFrente(id)}
       className={`fixed flex flex-col overflow-hidden rounded-lg border bg-panel shadow-2xl shadow-black/60 ${
@@ -115,7 +124,7 @@ export const Ventana = ({ id, children }: { id: IdVentana; children: ReactNode }
         onDoubleClick={() => alternarMaximizada(id)}
         title="Arrastra para mover · doble clic: maximizar"
       >
-        <span className="font-semibold">{datos.titulo}</span>
+        <span className="truncate font-semibold">{titulo ?? datos.titulo}</span>
         {datos.tecla !== null && (
           <span className="rounded border border-borde-fuerte px-1 font-mono text-[10px] text-texto-suave">
             {datos.tecla}
@@ -133,7 +142,7 @@ export const Ventana = ({ id, children }: { id: IdVentana; children: ReactNode }
           <button
             type="button"
             onClick={() => cerrarVentana(id)}
-            aria-label={`Cerrar ${datos.titulo}`}
+            aria-label={`Cerrar ${titulo ?? datos.titulo}`}
             className="h-6 w-6 rounded text-texto-suave hover:bg-red-900 hover:text-texto"
           >
             ✕

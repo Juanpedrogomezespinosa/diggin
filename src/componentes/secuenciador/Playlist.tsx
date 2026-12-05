@@ -1,3 +1,5 @@
+import { TONO_INSTRUMENTO } from '@/lib/instrumentos/formato';
+import { elegirInstrumento } from '@/stores/instrumentos';
 import { useStore } from '@nanostores/react';
 import {
   useEffect,
@@ -153,7 +155,15 @@ const VistaClip = ({ clip, patron }: { clip: Clip; patron: Patron }) => {
             <rect
               key={nota.id}
               x={nota.inicio}
-              y={nota.fila}
+              y={
+                // Las de instrumento, por su altura (agudas arriba); las de pad, por su fila
+                nota.canal === null
+                  ? nota.fila
+                  : 15 *
+                    (1 -
+                      (nota.tono - TONO_INSTRUMENTO.minimo) /
+                        (TONO_INSTRUMENTO.maximo - TONO_INSTRUMENTO.minimo))
+              }
               width={Math.max(0.6, Math.min(nota.duracion, patron.largo - nota.inicio))}
               height={0.85}
               fill={color}
@@ -318,14 +328,21 @@ export const Playlist = ({ escritorio = false }: { escritorio?: boolean }) => {
     const patron = patronDe(id);
     if (patron === undefined) return;
     abrirPatron(id);
-    if (!patron.notas.some((nota) => nota.tono !== 0)) {
+    if (!patron.notas.some((nota) => nota.tono !== 0 || nota.canal !== null)) {
       abrirVentana('canales');
       return;
     }
-    const cuentas = new Map<number, number>();
-    for (const nota of patron.notas) cuentas.set(nota.fila, (cuentas.get(nota.fila) ?? 0) + 1);
+    const cuentas = new Map<number | string, number>();
+    for (const nota of patron.notas) {
+      const clave = nota.canal ?? nota.fila;
+      cuentas.set(clave, (cuentas.get(clave) ?? 0) + 1);
+    }
     const fila = [...cuentas].sort((a, b) => b[1] - a[1])[0]?.[0] ?? 0;
-    $padElegido.set({ banco: patron.banco, indice: fila });
+    if (typeof fila === 'string') elegirInstrumento(fila);
+    else {
+      elegirInstrumento(null);
+      $padElegido.set({ banco: patron.banco, indice: fila });
+    }
     abrirVentana('pianoRoll');
   };
 

@@ -370,6 +370,13 @@ export const cambiarAdsrGlobal = (adsr: Adsr): void =>
 /** Pico de una pista de la mesa (o del máster), para los medidores. */
 export const nivelMezcla = (pista: string | 'master'): number => motor?.nivel(pista) ?? 0;
 
+/** Si el motor de audio (pads y mesa) está listo: hasta entonces no suena nada. */
+export const $motorListo = atom(false);
+
+/** Entrada de una pista de la mesa (null = el máster), o null si el motor aún no está. */
+export const entradaMezcla = (pista: string | null): AudioNode | null =>
+  motor?.entradaMezcla(pista) ?? null;
+
 // --- Motor y sonidos ---
 
 let motor: MotorPads | null = null;
@@ -575,6 +582,7 @@ export const arrancarPaginaPads = async (): Promise<void> => {
     mostrarMensaje('El navegador no ha podido preparar el audio de los pads.');
     return;
   }
+  $motorListo.set(true);
   $proyecto.subscribe(apuntarHistorial);
   $proyecto.subscribe(alCambiarProyecto);
   $solosMezcla.subscribe(() => alCambiarProyecto($proyecto.get()));

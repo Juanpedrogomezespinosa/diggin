@@ -52,7 +52,8 @@ export const TransporteSecuenciador = () => {
     // Espacio: play / stop, como en FL Studio
     const alPulsar = (evento: KeyboardEvent): void => {
       // En el estudio, las teclas son de la ventana con teclado propio que esté delante
-      if (!tecladoDe(null)) return;
+      // El espacio también vale con un instrumento delante (se toca y se para a la vez)
+      if (!tecladoDe(null) && !tecladoDe('instrumento')) return;
       if (evento.code !== 'Space' || esCampoDeTexto(evento.target) || evento.repeat) return;
       evento.preventDefault();
       alternarPlay();

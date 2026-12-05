@@ -8,8 +8,12 @@ import {
   PASOS_MAXIMOS,
   PASOS_POR_PULSO,
   SWING_SECUENCIADOR,
-  TONO_NOTA,
   VELOCIDAD_POR_DEFECTO,
+  datosDeFila,
+  esDeFila,
+  filaDeNota,
+  limitesTono,
+  type Fila,
   crearId,
   crearNota,
   crearPatron,
@@ -36,6 +40,12 @@ import {
   type Patron,
 } from '@/lib/secuenciador/formato';
 import { generarSemilla } from '@/lib/aleatorio';
+import {
+  NOTA_BASE_INSTRUMENTO,
+  claveCanal,
+  notaMidi,
+  type CanalInstrumento,
+} from '@/lib/instrumentos/formato';
 import {
   bateriaAleatoria,
   desplazarNotas,
@@ -75,6 +85,17 @@ import {
   type Lugar,
 } from '@/stores/pads';
 import { $proyecto, cambiarPads, cambiarSecuenciador } from '@/stores/sampler';
+import {
+  $instrumentoElegido,
+  alternarSilencioCanal,
+  arrancarInstrumentos,
+  escucharNotasInstrumento,
+  escucharSueltasInstrumento,
+  pararInstrumentos,
+  soltarEnDirecto,
+  tocarEnDirecto,
+  tocarProgramado,
+} from '@/stores/instrumentos';
 
 // Estado de /secuenciador. Los patrones (listas de notas) se guardan en el proyecto
 // (`proyecto.secuenciador`); aquí están el transporte, la grabación, el modo pasos y el
@@ -207,17 +228,20 @@ export const cambiarLargo = (banco: number, largo: LargoPatron): void => {
 
 // --- Notas ---
 
-const limitarNota = (nota: Nota): Nota => ({
-  ...nota,
-  inicio: Math.min(PASOS_MAXIMOS - DURACION_MINIMA, Math.max(-0.5, nota.inicio)),
-  duracion: Math.min(PASOS_MAXIMOS, Math.max(DURACION_MINIMA, nota.duracion)),
-  tono: Math.round(Math.min(TONO_NOTA.maximo, Math.max(TONO_NOTA.minimo, nota.tono))),
-  velocidad: limitarParametro('velocidad', nota.velocidad),
-  probabilidad: limitarParametro('probabilidad', nota.probabilidad),
-  ratchet: limitarParametro('ratchet', nota.ratchet),
-  paneo: limitarParametro('paneo', nota.paneo),
-  brillo: limitarParametro('brillo', nota.brillo),
-});
+const limitarNota = (nota: Nota): Nota => {
+  const tono = limitesTono(filaDeNota(nota));
+  return {
+    ...nota,
+    inicio: Math.min(PASOS_MAXIMOS - DURACION_MINIMA, Math.max(-0.5, nota.inicio)),
+    duracion: Math.min(PASOS_MAXIMOS, Math.max(DURACION_MINIMA, nota.duracion)),
+    tono: Math.round(Math.min(tono.maximo, Math.max(tono.minimo, nota.tono))),
+    velocidad: limitarParametro('velocidad', nota.velocidad),
+    probabilidad: limitarParametro('probabilidad', nota.probabilidad),
+    ratchet: limitarParametro('ratchet', nota.ratchet),
+    paneo: limitarParametro('paneo', nota.paneo),
+    brillo: limitarParametro('brillo', nota.brillo),
+  };
+};
 
 const cambiarNotas = (banco: number, cambio: (notas: Nota[]) => Nota[]): void => {
   const patron = asegurarPatron(banco);
@@ -276,7 +300,7 @@ export const borrarNotas = (banco: number, ids: ReadonlySet<string>): void =>
 // --- Casillas del Channel Rack ---
 
 /** Pone (nota de un paso, tono original) o quita las notas de una casilla. */
-export const ponerCasilla = (banco: number, fila: number, paso: number, poner: boolean): void => {
+export const ponerCasilla = (banco: number, fila: Fila, paso: number, poner: boolean): void => {
   const patron = asegurarPatron(banco);
   if (patron === null || paso < 0 || paso >= PASOS_MAXIMOS) return;
   const enCasilla = notasEnCasilla(patron, fila, paso);
@@ -284,7 +308,7 @@ export const ponerCasilla = (banco: number, fila: number, paso: number, poner: b
   if (!poner && enCasilla.length === 0) return;
   if (poner)
     anadirNota(banco, {
-      fila,
+      ...datosDeFila(fila),
       inicio: paso,
       duracion: 1,
       tono: 0,
@@ -297,7 +321,7 @@ export const ponerCasilla = (banco: number, fila: number, paso: number, poner: b
 /** Cambia un parámetro (velocidad, probabilidad, ratchet…) de las notas de una casilla. */
 export const cambiarParametroCasilla = (
   banco: number,
-  fila: number,
+  fila: Fila,
   paso: number,
   parametro: IdParametroNota,
   valor: number,
@@ -316,9 +340,13 @@ export const cambiarParametroCasilla = (
 
 export const $solos = atom<ReadonlySet<string>>(new Set());
 
-/** Solo de un pad; con `exclusivo`, quita los demás solos (clic normal en FL). */
-export const alternarSolo = (banco: number, fila: number, exclusivo = false): void => {
-  const clave = clavePad(banco, fila);
+/** Clave de una fila en los solos: la del pad o la del canal de instrumento. */
+export const claveSolo = (banco: number, fila: Fila): string =>
+  typeof fila === 'string' ? claveCanal(fila) : clavePad(banco, fila);
+
+/** Solo de una fila; con `exclusivo`, quita los demás solos (clic normal en FL). */
+export const alternarSolo = (banco: number, fila: Fila, exclusivo = false): void => {
+  const clave = claveSolo(banco, fila);
   const actual = $solos.get();
   if (actual.has(clave)) {
     const nuevos = new Set(actual);
@@ -329,13 +357,18 @@ export const alternarSolo = (banco: number, fila: number, exclusivo = false): vo
   }
 };
 
-export const alternarSilencio = (banco: number, fila: number): void =>
+export const alternarSilencio = (banco: number, fila: Fila): void => {
+  if (typeof fila === 'string') {
+    alternarSilencioCanal(fila);
+    return;
+  }
   cambiarSecuenciador((config) => ({
     ...config,
     silenciados: config.silenciados.map((lista, b) =>
       b !== banco ? lista : lista.map((silenciado, f) => (f === fila ? !silenciado : silenciado)),
     ),
   }));
+};
 
 // --- Tempo ---
 
@@ -386,7 +419,7 @@ export const cuantizarPatron = (banco: number, ids?: ReadonlySet<string>): void 
     }
     const { paso, desplazamiento } = cuantizarPosicion(nota.inicio, config.cuantizacion);
     const movida = { ...nota, inicio: paso + desplazamiento };
-    const clave = `${movida.fila}|${movida.tono}|${movida.inicio.toFixed(3)}`;
+    const clave = `${movida.canal ?? movida.fila}|${movida.tono}|${movida.inicio.toFixed(3)}`;
     const anterior = ocupadas.get(clave);
     if (anterior !== undefined && anterior.velocidad >= movida.velocidad) continue;
     ocupadas.set(clave, movida);
@@ -476,6 +509,7 @@ const alTransporte = (sonando: boolean, momento: number): void => {
     precuentaPendiente = false;
   } else {
     reloj.parar();
+    pararInstrumentos();
     // Stop durante una exportación: se queda con lo grabado hasta aquí (y la cola)
     if (exportandoMusica) terminarExportar();
     // Stop sale de grabación, como en una MPC
@@ -492,6 +526,7 @@ const programar = (ahora: number, anticipacion: number): void => {
   const proyecto = $proyecto.get();
   if (proyecto === null) return;
   const config = proyecto.secuenciador;
+  const canales = new Map(config.canales.map((canal) => [canal.id, canal]));
   // Más anticipación para las notas que caen antes de su paso (fuera de la rejilla)
   reloj.programar(ahora, anticipacion + reloj.duracionPaso() / 2, (paso, momento, duracion) => {
     if ($metronomo.get() && paso % PASOS_POR_PULSO === 0)
@@ -506,8 +541,14 @@ const programar = (ahora: number, anticipacion: number): void => {
         $solosPistas.get(),
       ).flatMap((sonando) => notasPorPaso(sonando.patron).get(sonando.paso) ?? []);
       for (const nota of notas) {
-        if (config.silenciados[banco]?.[nota.fila] === true) continue;
-        if (solos.size > 0 && !solos.has(clavePad(banco, nota.fila))) continue;
+        const canal = nota.canal === null ? undefined : canales.get(nota.canal);
+        if (nota.canal !== null && (canal === undefined || canal.silenciado)) continue;
+        if (nota.canal === null && config.silenciados[banco]?.[nota.fila] === true) continue;
+        if (
+          solos.size > 0 &&
+          !solos.has(nota.canal === null ? clavePad(banco, nota.fila) : claveCanal(nota.canal))
+        )
+          continue;
         if (recienGrabadas.delete(nota.id)) continue;
         // Probabilidad: en cada vuelta se decide si suena
         if (nota.probabilidad < 100 && Math.random() * 100 >= nota.probabilidad) continue;
@@ -516,6 +557,18 @@ const programar = (ahora: number, anticipacion: number): void => {
         // Ratchet: la nota se reparte en golpes iguales (redobles, rolls de charles)
         const golpes = Math.max(1, nota.ratchet);
         const largoGolpe = (nota.duracion * duracion) / golpes;
+        if (nota.canal !== null) {
+          for (let golpe = 0; golpe < golpes; golpe += 1)
+            tocarProgramado(
+              nota.canal,
+              notaMidi(nota.tono),
+              nota.velocidad,
+              inicio + golpe * largoGolpe,
+              golpes > 1 ? largoGolpe * 0.9 : largoGolpe,
+              { pan: nota.paneo, brillo: nota.brillo },
+            );
+          continue;
+        }
         for (let golpe = 0; golpe < golpes; golpe += 1) {
           dispararProgramado(
             { banco, indice: nota.fila },
@@ -551,7 +604,8 @@ const alGolpe = (
     config === null ||
     !$grabando.get() ||
     !reloj.estaActivo() ||
-    fuente.startsWith('secuenciador')
+    fuente.startsWith('secuenciador') ||
+    fuente.startsWith('audicion')
   )
     return;
   const posicion = reloj.posicion(momento);
@@ -592,6 +646,53 @@ const alSoltar = (fuente: string, momento: number): void => {
     }));
 };
 
+/** Graba en el patrón de su grupo la nota que se toca en directo en un instrumento. */
+const alNotaInstrumento = (
+  fuente: string,
+  canal: CanalInstrumento,
+  notaTocada: number,
+  velocidad: number,
+  momento: number,
+): void => {
+  const config = configuracion();
+  if (
+    config === null ||
+    !$grabando.get() ||
+    !reloj.estaActivo() ||
+    fuente.startsWith('secuenciador') ||
+    fuente.startsWith('audicion')
+  )
+    return;
+  const posicion = reloj.posicion(momento);
+  if (posicion < -0.5) return;
+  const { paso, desplazamiento } = cuantizarPosicion(Math.max(0, posicion), config.cuantizacion);
+  const enCancion =
+    config.modo === 'cancion'
+      ? (patronesEnPaso(config, canal.banco, paso + inicioReproduccion, $solosPistas.get())[0] ??
+        null)
+      : null;
+  const patron = enCancion?.patron ?? asegurarPatron(canal.banco);
+  if (patron === null) return;
+  const inicio = (enCancion?.paso ?? paso % patron.largo) + desplazamiento;
+  const nota = limitarNota(
+    crearNota({
+      ...datosDeFila(canal.id),
+      inicio,
+      duracion: 1,
+      tono: notaTocada - NOTA_BASE_INSTRUMENTO,
+      velocidad,
+    }),
+  );
+  cambiarPatron(patron.id, (p) => ({ ...p, notas: [...p.notas, nota].slice(0, NOTAS_MAXIMAS) }));
+  grabandoAhora.set(fuente, {
+    banco: canal.banco,
+    id: nota.id,
+    inicio: posicion,
+    patron: patron.id,
+  });
+  if (paso >= reloj.siguiente()) recienGrabadas.add(nota.id);
+};
+
 // --- Modo pasos y modo teclado ---
 
 const interceptar = (fuente: string, lugar: Lugar, velocidad: number): boolean => {
@@ -603,6 +704,18 @@ const interceptar = (fuente: string, lugar: Lugar, velocidad: number): boolean =
     return false;
   const elegido = $padElegido.get();
   if ($modoTeclado.get()) {
+    // Con un instrumento elegido, los 16 pads son sus teclas (desde el Do central)
+    const instrumento = $instrumentoElegido.get();
+    if (
+      instrumento !== null &&
+      configuracion()?.canales.some((canal) => canal.id === instrumento)
+    ) {
+      const nota = NOTA_BASE_INSTRUMENTO + lugar.indice + $octavaTeclado.get() * 12;
+      const interna = `teclado-musical:${fuente}`;
+      tocarEnDirecto(interna, instrumento, nota, velocidad);
+      tecladoPulsado.set(fuente, `${PREFIJO_INSTRUMENTO}${interna}`);
+      return true;
+    }
     // El pad pulsado es la tecla: el elegido suena en ese semitono
     const semitonos = lugar.indice + $octavaTeclado.get() * 12;
     pulsarPad(`teclado-musical:${fuente}`, elegido, velocidad, semitonos);
@@ -621,6 +734,8 @@ const interceptar = (fuente: string, lugar: Lugar, velocidad: number): boolean =
 
 /** En modo teclado, qué fuente interna suena por cada fuente real (para soltarla). */
 const tecladoPulsado = new Map<string, string>();
+/** Marca las fuentes internas que tocan un instrumento (y no un pad). */
+const PREFIJO_INSTRUMENTO = 'instrumento:';
 
 export const alternarModoPasos = (): void => {
   $modoPasos.set(!$modoPasos.get());
@@ -662,7 +777,7 @@ export const cargarKit = (banco: number): void => {
 // --- Herramientas de patrón (Channel Rack) ---
 
 /** Mueve las notas de una fila (o de todo el patrón) un paso, dando la vuelta, como en FL. */
-export const desplazarPatron = (banco: number, pasos: number, fila: number | null): void => {
+export const desplazarPatron = (banco: number, pasos: number, fila: Fila | null): void => {
   const patron = asegurarPatron(banco);
   if (patron !== null)
     cambiarNotas(banco, (notas) => desplazarNotas(notas, patron.largo, pasos, fila));
@@ -689,46 +804,54 @@ export const duplicarPatron = (banco: number): void => {
 let filaCopiada: Nota[] | null = null;
 export const $hayFilaCopiada = atom(false);
 
-export const copiarFila = (banco: number, fila: number): void => {
+/** Nombre de una fila: «A3» o el del canal de instrumento. */
+export const nombreFila = (banco: number, fila: Fila): string =>
+  typeof fila === 'string'
+    ? (configuracion()?.canales.find((canal) => canal.id === fila)?.nombre ?? 'Instrumento')
+    : nombrePad(banco, fila);
+
+export const copiarFila = (banco: number, fila: Fila): void => {
   const config = configuracion();
   const patron = config === null ? undefined : patronActivo(config, banco);
-  filaCopiada = (patron?.notas ?? []).filter((nota) => nota.fila === fila);
+  filaCopiada = (patron?.notas ?? []).filter((nota) => esDeFila(nota, fila));
   $hayFilaCopiada.set(true);
-  mostrarMensaje(`Copiados los pasos de ${nombrePad(banco, fila)} (${filaCopiada.length} notas)`);
+  mostrarMensaje(`Copiados los pasos de ${nombreFila(banco, fila)} (${filaCopiada.length} notas)`);
 };
 
 /** Pega la fila copiada en esta (lo que había en la fila se sustituye). */
-export const pegarFila = (banco: number, fila: number): void => {
+export const pegarFila = (banco: number, fila: Fila): void => {
   const copiadas = filaCopiada;
   if (copiadas === null) return;
   cambiarNotas(banco, (notas) => [
-    ...notas.filter((nota) => nota.fila !== fila),
-    ...copiadas.map((nota) => ({ ...nota, id: crearId(), fila })),
+    ...notas.filter((nota) => !esDeFila(nota, fila)),
+    ...copiadas.map((nota) => limitarNota({ ...nota, id: crearId(), ...datosDeFila(fila) })),
   ]);
 };
 
-export const vaciarFila = (banco: number, fila: number): void =>
-  cambiarNotas(banco, (notas) => notas.filter((nota) => nota.fila !== fila));
+export const vaciarFila = (banco: number, fila: Fila): void =>
+  cambiarNotas(banco, (notas) => notas.filter((nota) => !esDeFila(nota, fila)));
 
 /** Un golpe cada `cada` pasos en la fila (sustituye lo que había), como «Fill each» de FL. */
-export const rellenarFila = (banco: number, fila: number, cada: number): void => {
+export const rellenarFila = (banco: number, fila: Fila, cada: number): void => {
   const patron = asegurarPatron(banco);
   if (patron === null) return;
   const nuevas = rellenarCada(fila, patron.largo, cada).map((dato) => limitarNota(crearNota(dato)));
-  cambiarNotas(banco, (notas) => [...notas.filter((nota) => nota.fila !== fila), ...nuevas]);
+  cambiarNotas(banco, (notas) => [...notas.filter((nota) => !esDeFila(nota, fila)), ...nuevas]);
 };
 
 /** Pequeñas variaciones de tiempo y de velocidad en una fila o en todo el patrón. */
 export const humanizarPatron = (
   banco: number,
-  fila: number | null,
+  fila: Fila | null,
   opciones: OpcionesHumanizar,
 ): void => {
   if (asegurarPatron(banco) === null) return;
   cambiarNotas(banco, (notas) =>
-    humanizarNotas(notas, (nota) => fila === null || nota.fila === fila, opciones).map(limitarNota),
+    humanizarNotas(notas, (nota) => fila === null || esDeFila(nota, fila), opciones).map(
+      limitarNota,
+    ),
   );
-  mostrarMensaje(fila === null ? 'Patrón humanizado' : `${nombrePad(banco, fila)} humanizado`);
+  mostrarMensaje(fila === null ? 'Patrón humanizado' : `${nombreFila(banco, fila)} humanizado`);
 };
 
 /**
@@ -761,7 +884,10 @@ export const bateriaAleatoriaPatron = (
     ).map((dato) => limitarNota(crearNota(dato))),
   );
   const cambiadas = new Set(filas);
-  cambiarNotas(banco, (notas) => [...notas.filter((nota) => !cambiadas.has(nota.fila)), ...nuevas]);
+  cambiarNotas(banco, (notas) => [
+    ...notas.filter((nota) => nota.canal !== null || !cambiadas.has(nota.fila)),
+    ...nuevas,
+  ]);
 };
 
 /** Patrón anterior o siguiente del grupo (MPD). */
@@ -1112,11 +1238,16 @@ export const arrancarSecuenciador = (): void => {
     const interna = tecladoPulsado.get(fuente);
     if (interna !== undefined) {
       tecladoPulsado.delete(fuente);
-      soltarPad(interna);
+      if (interna.startsWith(PREFIJO_INSTRUMENTO))
+        soltarEnDirecto(interna.slice(PREFIJO_INSTRUMENTO.length));
+      else soltarPad(interna);
     }
     alSoltar(fuente, momento);
   });
   interceptarPads(interceptar);
+  arrancarInstrumentos();
+  escucharNotasInstrumento(alNotaInstrumento);
+  escucharSueltasInstrumento(alSoltar);
   $proyecto.subscribe(alCambiarProyecto);
   // Cada pasada de grabación se deshace de una vez
   $grabando.subscribe((grabando) => agruparHistorial(grabando));

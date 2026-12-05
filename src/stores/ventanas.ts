@@ -16,6 +16,7 @@ export const IDS_VENTANA = [
   'editor',
   'prompts',
   'midi',
+  'instrumento',
 ] as const;
 export type IdVentana = (typeof IDS_VENTANA)[number];
 
@@ -61,6 +62,7 @@ export const VENTANAS: Record<IdVentana, DatosVentana> = {
   },
   sampler: { titulo: 'Sampler', tecla: 'F8', porDefecto: ventana(80, 110, 1200, 680) },
   editor: { titulo: 'Editor de audio', tecla: 'F10', porDefecto: ventana(120, 130, 1200, 660) },
+  instrumento: { titulo: 'Instrumento', tecla: null, porDefecto: ventana(180, 140, 900, 560) },
   midi: {
     titulo: 'MIDI, MPD226 e interpretación',
     tecla: null,
@@ -159,7 +161,7 @@ export const alternarOcultas = (): void => $ventanasOcultas.set(!$ventanasOculta
  * Ventanas con atajos propios que chocan con los del secuenciador (el espacio, las letras
  * que tocan los pads): mientras una de ellas está delante, las teclas son suyas.
  */
-const VENTANAS_CON_TECLADO: readonly IdVentana[] = ['sampler', 'editor', 'prompts'];
+const VENTANAS_CON_TECLADO: readonly IdVentana[] = ['sampler', 'editor', 'prompts', 'instrumento'];
 
 /** La ventana con teclado propio que está delante, o null si el teclado es del secuenciador. */
 export const ventanaConTeclado = (): IdVentana | null => {

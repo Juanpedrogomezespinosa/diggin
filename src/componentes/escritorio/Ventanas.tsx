@@ -1,4 +1,6 @@
+import { useStore } from '@nanostores/react';
 import { useEffect } from 'react';
+import { PanelInstrumento } from '@/componentes/instrumentos/PanelInstrumento';
 import { PanelHistorial } from '@/componentes/PanelHistorial';
 import { PanelIzquierdo } from '@/componentes/PanelIzquierdo';
 import { PanelLote } from '@/componentes/PanelLote';
@@ -18,7 +20,9 @@ import { FormaOnda } from '@/componentes/sampler/FormaOnda';
 import { ListaCortes } from '@/componentes/sampler/ListaCortes';
 import { PanelTempoTono } from '@/componentes/sampler/PanelTempoTono';
 import { ZonaCarga } from '@/componentes/sampler/ZonaCarga';
+import { $instrumentoElegido } from '@/stores/instrumentos';
 import { conectarPromptsAlProyecto } from '@/stores/promptsProyecto';
+import { $proyecto } from '@/stores/sampler';
 import { MesaMezclas } from '@/componentes/mezcla/MesaMezclas';
 import { EditorPad } from '@/componentes/pads/EditorPad';
 import { PanelResampleo } from '@/componentes/pads/PanelResampleo';
@@ -106,6 +110,18 @@ export const VentanaMidi = () => (
     </div>
   </Ventana>
 );
+
+/** La ventana del instrumento elegido (su plugin), con el nombre del canal. */
+export const VentanaInstrumento = () => {
+  const id = useStore($instrumentoElegido);
+  const proyecto = useStore($proyecto);
+  const canal = proyecto?.secuenciador.canales.find((otro) => otro.id === id);
+  return (
+    <Ventana id="instrumento" titulo={canal === undefined ? 'Instrumento' : `♪ ${canal.nombre}`}>
+      <PanelInstrumento />
+    </Ventana>
+  );
+};
 
 /** El creador de prompts como un plugin más del proyecto. */
 export const VentanaPrompts = () => {

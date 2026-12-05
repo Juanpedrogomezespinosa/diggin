@@ -1,3 +1,11 @@
+import {
+  CANALES_POR_GRUPO,
+  LARGO_NOMBRE_CANAL,
+  TONO_INSTRUMENTO,
+  VOLUMEN_CANAL,
+  type CanalInstrumento,
+  type FuenteSampler,
+} from '@/lib/instrumentos/formato';
 import { BANCOS, PADS_POR_BANCO } from '@/lib/pads/formato';
 import {
   BPM_SECUENCIADOR,
@@ -47,25 +55,30 @@ const validarCuantizacion = (valor: unknown): Cuantizacion => {
   };
 };
 
-const validarNota = (valor: unknown): Nota | null => {
+const validarNota = (valor: unknown, canales: ReadonlySet<string>): Nota | null => {
   if (!esObjeto(valor)) return null;
-  const fila = valor['fila'];
+  const crudoCanal = valor['canal'];
+  const canal = typeof crudoCanal === 'string' && canales.has(crudoCanal) ? crudoCanal : null;
+  // La nota de un canal que ya no existe se descarta
+  if (typeof crudoCanal === 'string' && canal === null) return null;
+  const fila = canal === null ? valor['fila'] : -1;
   const inicio = valor['inicio'];
   if (
     typeof fila !== 'number' ||
     !Number.isInteger(fila) ||
-    fila < 0 ||
-    fila >= PADS_POR_BANCO ||
+    (canal === null && (fila < 0 || fila >= PADS_POR_BANCO)) ||
     typeof inicio !== 'number' ||
     !Number.isFinite(inicio)
   )
     return null;
+  const tono = canal === null ? TONO_NOTA : TONO_INSTRUMENTO;
   return {
     id: typeof valor['id'] === 'string' && valor['id'] !== '' ? valor['id'] : crearId(),
     fila,
+    canal,
     inicio: limitar(inicio, -DESPLAZAMIENTO_MAXIMO, PASOS_MAXIMOS - DURACION_MINIMA, 0),
     duracion: limitar(valor['duracion'], DURACION_MINIMA, PASOS_MAXIMOS, 1),
-    tono: Math.round(limitar(valor['tono'], TONO_NOTA.minimo, TONO_NOTA.maximo, 0)),
+    tono: Math.round(limitar(valor['tono'], tono.minimo, tono.maximo, 0)),
     velocidad: Math.round(limitar(valor['velocidad'], 1, 127, VELOCIDAD_POR_DEFECTO)),
     probabilidad: Math.round(limitar(valor['probabilidad'], 1, 100, 100)),
     ratchet: Math.round(limitar(valor['ratchet'], 1, 8, 1)),
@@ -96,6 +109,7 @@ const notasDeTabla = (pasos: unknown, desplazamientos: unknown): Nota[] => {
       notas.push({
         id: crearId(),
         fila,
+        canal: null,
         inicio: paso + desplazamiento,
         duracion: 1,
         tono: 0,
@@ -110,13 +124,17 @@ const notasDeTabla = (pasos: unknown, desplazamientos: unknown): Nota[] => {
   return notas;
 };
 
-const validarPatron = (valor: unknown): Patron | null => {
+const validarPatron = (valor: unknown, canales: readonly CanalInstrumento[]): Patron | null => {
   if (!esObjeto(valor)) return null;
   const banco = valor['banco'];
   if (typeof banco !== 'number' || !Number.isInteger(banco) || banco < 0 || banco >= BANCOS.length)
     return null;
+  // Solo valen las notas de los canales del mismo grupo
+  const delGrupo = new Set(canales.filter((canal) => canal.banco === banco).map((c) => c.id));
   const notas = Array.isArray(valor['notas'])
-    ? (valor['notas'] as unknown[]).map(validarNota).filter((nota): nota is Nota => nota !== null)
+    ? (valor['notas'] as unknown[])
+        .map((nota) => validarNota(nota, delGrupo))
+        .filter((nota): nota is Nota => nota !== null)
     : notasDeTabla(valor['pasos'], valor['desplazamientos']);
   return {
     id: typeof valor['id'] === 'string' && valor['id'] !== '' ? valor['id'] : crearId(),
@@ -184,11 +202,71 @@ const validarClips = (valor: Record<string, unknown>, patrones: readonly Patron[
   return clips.slice(0, CLIPS_MAXIMOS);
 };
 
+const validarFuente = (valor: unknown): FuenteSampler | null => {
+  if (!esObjeto(valor) || typeof valor['audio'] !== 'string' || valor['audio'] === '') return null;
+  const inicio = limitar(valor['inicio'], 0, 36000, 0);
+  const fin = limitar(valor['fin'], 0, 36000, 0);
+  if (fin <= inicio) return null;
+  return {
+    audio: valor['audio'],
+    inicio,
+    fin,
+    nombre: typeof valor['nombre'] === 'string' ? valor['nombre'].slice(0, 80) : 'Sonido',
+  };
+};
+
+/** Canales de instrumento. Los parámetros los completa y limita cada instrumento al sonar. */
+const validarCanales = (valor: unknown): CanalInstrumento[] => {
+  const vistos = new Set<string>();
+  const porGrupo = BANCOS.map(() => 0);
+  const canales: CanalInstrumento[] = [];
+  for (const crudo of Array.isArray(valor) ? (valor as unknown[]) : []) {
+    if (!esObjeto(crudo)) continue;
+    const id = crudo['id'];
+    const banco = crudo['banco'];
+    const instrumento = crudo['instrumento'];
+    if (typeof id !== 'string' || id === '' || vistos.has(id)) continue;
+    if (typeof instrumento !== 'string' || instrumento === '') continue;
+    if (
+      typeof banco !== 'number' ||
+      !Number.isInteger(banco) ||
+      banco < 0 ||
+      banco >= BANCOS.length
+    )
+      continue;
+    if ((porGrupo[banco] ?? 0) >= CANALES_POR_GRUPO) continue;
+    porGrupo[banco] = (porGrupo[banco] ?? 0) + 1;
+    vistos.add(id);
+    const parametros: Record<string, number> = {};
+    if (esObjeto(crudo['parametros']))
+      for (const [clave, numero] of Object.entries(crudo['parametros']))
+        if (typeof numero === 'number' && Number.isFinite(numero)) parametros[clave] = numero;
+    canales.push({
+      id,
+      nombre:
+        typeof crudo['nombre'] === 'string' && crudo['nombre'].trim() !== ''
+          ? crudo['nombre'].slice(0, LARGO_NOMBRE_CANAL)
+          : 'Instrumento',
+      banco,
+      instrumento,
+      preset: typeof crudo['preset'] === 'string' ? crudo['preset'] : null,
+      parametros,
+      fuente: validarFuente(crudo['fuente']),
+      pista: typeof crudo['pista'] === 'string' ? crudo['pista'] : null,
+      volumen: limitar(crudo['volumen'], VOLUMEN_CANAL.minimo, VOLUMEN_CANAL.maximo, 0),
+      pan: limitar(crudo['pan'], -1, 1, 0),
+      silenciado: crudo['silenciado'] === true,
+    });
+  }
+  return canales;
+};
+
 export const validarSecuenciador = (valor: unknown): ConfiguracionSecuenciador => {
   const base = crearConfiguracionSecuenciador();
   if (!esObjeto(valor)) return base;
+  const canales = validarCanales(valor['canales']);
   const patrones = (Array.isArray(valor['patrones']) ? (valor['patrones'] as unknown[]) : [])
-    .map(validarPatron)
+    .map((patron) => validarPatron(patron, canales))
     .filter((patron): patron is Patron => patron !== null);
   const ids = new Set(patrones.map((patron) => patron.id));
   const activos = Array.isArray(valor['activos']) ? (valor['activos'] as unknown[]) : [];
@@ -225,5 +303,6 @@ export const validarSecuenciador = (valor: unknown): ConfiguracionSecuenciador =
       };
     }),
     modo: MODOS_SECUENCIADOR.find((modo) => modo === valor['modo']) ?? 'patron',
+    canales,
   };
 };
