@@ -1,9 +1,17 @@
 import { useStore } from '@nanostores/react';
-import { useEffect, useRef, useState, type PointerEvent as EventoPuntero } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type MouseEvent as EventoRaton,
+  type PointerEvent as EventoPuntero,
+} from 'react';
 import { HerramientasPatron } from '@/componentes/secuenciador/HerramientasPatron';
 import { Ruleta } from '@/componentes/ui/Ruleta';
 import { claseBoton, clasePanel } from '@/componentes/ui/clases';
 import { SelectorPista } from '@/componentes/mezcla/SelectorPista';
+import { MenuContextual, type OpcionMenu } from '@/componentes/ui/MenuContextual';
 import { $padsMarcados, alternarPadMarcado } from '@/stores/mezcla';
 import { ARRASTRE_PAD, BANCOS, LIMITES_PAD, RECORTE_MINIMO, nombrePad } from '@/lib/pads/formato';
 import { clavePad } from '@/lib/pads/motorPads';
@@ -14,7 +22,9 @@ import {
   $instrumentoElegido,
   abrirInstrumento,
   anadirCanal,
+  borrarCanal,
   cambiarCanal,
+  duplicarCanal,
   canalesDelGrupo,
   elegirInstrumento,
   padASampler,
@@ -59,11 +69,17 @@ import {
   elegirPatron,
   nuevoPatron,
   claveSolo,
+  copiarFila,
+  cortarFila,
+  eliminarPadYNotas,
   nombreFila,
+  pegarFila,
+  $hayFilaCopiada,
   posicionEnPatron,
   ponerCasilla,
   vaciarPatron,
 } from '@/stores/secuenciador';
+import { abrirVentana } from '@/stores/ventanas';
 
 const clasePequeno = `${claseBoton} !px-2 !py-1 !text-xs`;
 const claseActivo = '!border-acento !bg-acento/20';
@@ -116,6 +132,9 @@ export const RackCanales = () => {
   const instrumentoElegido = useStore($instrumentoElegido);
   const estados = useStore($estadoCanales);
   const [parametro, setParametro] = useState<IdParametroNota>('velocidad');
+  const hayCopiada = useStore($hayFilaCopiada);
+  const [menu, setMenu] = useState<{ x: number; y: number; fila: Fila } | null>(null);
+  const cerrarMenu = useCallback(() => setMenu(null), []);
   /** Al pintar arrastrando: poner o quitar pasos. */
   const pintando = useRef<'poner' | 'quitar' | null>(null);
 
@@ -141,6 +160,72 @@ export const RackCanales = () => {
     : elegido.banco === banco
       ? elegido.indice
       : null;
+
+  /** Elige la fila (pad o instrumento) para que la enseñe el piano roll. */
+  const elegirFila = (fila: Fila): void => {
+    if (typeof fila === 'string') elegirInstrumento(fila);
+    else {
+      $padElegido.set({ banco, indice: fila });
+      elegirInstrumento(null);
+    }
+  };
+
+  /** Opciones del clic derecho en el nombre de una fila, como en el Channel Rack de FL. */
+  const opcionesMenu = (fila: Fila): OpcionMenu[] => {
+    const nombre = nombreFila(banco, fila);
+    const comunes: OpcionMenu[] = [
+      {
+        texto: 'Abrir en el piano roll',
+        atajo: 'F7',
+        accion: () => {
+          elegirFila(fila);
+          abrirVentana('pianoRoll');
+        },
+      },
+      ...(typeof fila === 'string'
+        ? [{ texto: 'Abrir el plugin', accion: () => abrirInstrumento(fila) }]
+        : []),
+      'separador',
+      { texto: 'Copiar las notas', accion: () => copiarFila(banco, fila) },
+      { texto: 'Cortar las notas', accion: () => cortarFila(banco, fila) },
+      {
+        texto: 'Pegar las notas',
+        desactivada: !hayCopiada,
+        accion: () => pegarFila(banco, fila),
+      },
+      'separador',
+    ];
+    if (typeof fila === 'string')
+      return [
+        ...comunes,
+        { texto: 'Duplicar el instrumento', accion: () => duplicarCanal(fila) },
+        {
+          texto: 'Eliminar el instrumento y sus notas',
+          peligrosa: true,
+          accion: () => {
+            if (window.confirm(`¿Eliminar ${nombre} y sus notas? (⌘Z lo deshace)`))
+              borrarCanal(fila);
+          },
+        },
+      ];
+    return [
+      ...comunes,
+      {
+        texto: 'Eliminar el sonido del pad y sus notas',
+        peligrosa: true,
+        accion: () => {
+          if (window.confirm(`¿Vaciar ${nombre} y borrar sus notas de todos los patrones?`))
+            eliminarPadYNotas(banco, fila);
+        },
+      },
+    ];
+  };
+
+  const abrirMenu = (evento: EventoRaton, fila: Fila): void => {
+    evento.preventDefault();
+    elegirFila(fila);
+    setMenu({ x: evento.clientX, y: evento.clientY, fila });
+  };
 
   const pintar = (fila: Fila, paso: number, modo: 'poner' | 'quitar'): void =>
     ponerCasilla(banco, fila, paso, modo === 'poner');
@@ -553,7 +638,8 @@ export const RackCanales = () => {
                     }}
                     onPointerUp={() => soltarPad('secuenciador')}
                     onPointerLeave={() => soltarPad('secuenciador')}
-                    title="Clic: escuchar y elegir el pad · arrástralo a una tira del mezclador para enlazarlo · ⇧ + clic: marcar varios y ⌘L en el mezclador"
+                    onContextMenu={(evento) => abrirMenu(evento, fila)}
+                    title="Clic derecho: piano roll, copiar, cortar, pegar o eliminar · Clic: escuchar y elegir el pad · arrástralo a una tira del mezclador para enlazarlo · ⇧ + clic: marcar varios y ⌘L en el mezclador"
                     className={`flex h-7 min-w-0 flex-1 items-center gap-2 truncate rounded-md border px-2 text-left text-xs ${
                       esElegido && filaElegida === fila
                         ? 'border-acento bg-acento/20'
@@ -661,7 +747,8 @@ export const RackCanales = () => {
                   <button
                     type="button"
                     onClick={() => abrirInstrumento(canal.id)}
-                    title="Clic: elegir el instrumento (lo tocan la MPD en modo teclado y el teclado del ordenador) y abrir su ventana"
+                    onContextMenu={(evento) => abrirMenu(evento, canal.id)}
+                    title="Clic: elegir el instrumento (lo tocan la MPD en modo teclado y el teclado del ordenador) y abrir su ventana · Clic derecho: piano roll, copiar, cortar, pegar, duplicar o eliminar"
                     className={`flex h-7 min-w-0 flex-1 items-center gap-2 truncate rounded-md border px-2 text-left text-xs ${
                       esElegido ? 'border-acento bg-acento/20' : 'border-borde-fuerte bg-superficie'
                     }`}
@@ -768,8 +855,18 @@ export const RackCanales = () => {
         abajo: velocidad, probabilidad, ratchet, paneo o filtro de cada paso del pad elegido
         (arrastra en vertical; doble clic, por defecto) · Punto: silenciar · S: solo (⌘ + clic suma
         varios) · Ruletas: panorama, volumen, tono y largo (Mayús para afinar, doble clic para el
-        valor de origen) · Salida: máster o bus · Espacio: play / stop
+        valor de origen) · Salida: máster o bus · Clic derecho en el nombre: piano roll, copiar,
+        cortar, pegar o eliminar · Espacio: play / stop
       </p>
+      {menu !== null && (
+        <MenuContextual
+          x={menu.x}
+          y={menu.y}
+          titulo={nombreFila(banco, menu.fila)}
+          opciones={opcionesMenu(menu.fila)}
+          alCerrar={cerrarMenu}
+        />
+      )}
     </section>
   );
 };

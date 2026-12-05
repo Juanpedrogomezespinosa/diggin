@@ -11,6 +11,8 @@ import {
   OBOE,
   SAXO_TENOR,
   TROMPAS,
+  TUBA_STACCATO,
+  CAMPANAS_TUBULARES,
 } from '@/lib/instrumentos/orquesta';
 import { TEXTURAS } from '@/lib/instrumentos/granular';
 import {
@@ -61,6 +63,8 @@ export const INSTRUMENTOS: readonly DefinicionInstrumento[] = [
   CLARINETE,
   OBOE,
   SAXO_TENOR,
+  TUBA_STACCATO,
+  CAMPANAS_TUBULARES,
   PIANO_FIELTRO,
   PIANO_LOFI,
   TECLAS_LOFI,

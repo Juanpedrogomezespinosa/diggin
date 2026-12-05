@@ -140,3 +140,32 @@ export const SAXO_TENOR = crearMultisample({
   rango: { desde: 42, hasta: 84 },
   porDefecto: { ganancia: 7, ataque: 0.02, liberacion: 0.3, modo: 2, glide: 0.04, polifonia: 4 },
 });
+
+export const TUBA_STACCATO = crearMultisample({
+  id: 'tuba-staccato',
+  nombre: 'Tuba staccato',
+  categoria: 'orquesta',
+  descripcion:
+    'Tuba en notas cortas, con cuatro tomas por nota: bajos de marcha y de trap orquestal.',
+  origen: VSCO,
+  banco: { id: 'tuba-staccato', megas: 0.6 },
+  rango: { desde: 26, hasta: 70 },
+  sinBucle: true,
+  porDefecto: { liberacion: 0.15, velocidadVolumen: 0.5 },
+});
+
+export const CAMPANAS_TUBULARES = crearMultisample({
+  id: 'campanas-tubulares',
+  nombre: 'Campanas tubulares',
+  categoria: 'orquesta',
+  descripcion: 'Campanas de orquesta con su resonancia larga, en dos dinámicas.',
+  origen: VCSL,
+  banco: { id: 'campanas-tubulares', megas: 3 },
+  rango: { desde: 48, hasta: 96 },
+  sinBucle: true,
+  porDefecto: { liberacion: 2.5, velocidadVolumen: 0.55 },
+  presets: [
+    { id: 'apagadas', nombre: 'Apagadas', parametros: { liberacion: 0.6, corte: 4000 } },
+    { id: 'lejanas', nombre: 'Lejanas', parametros: { corte: 2500, ataque: 0.01, liberacion: 4 } },
+  ],
+});

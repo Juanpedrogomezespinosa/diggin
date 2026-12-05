@@ -1,5 +1,5 @@
 import { useStore } from '@nanostores/react';
-import { useEffect, useState } from 'react';
+import { useEffect } from 'react';
 import { TecladoPiano } from '@/componentes/instrumentos/TecladoPiano';
 import { SelectorPista } from '@/componentes/mezcla/SelectorPista';
 import { Ruleta } from '@/componentes/ui/Ruleta';
@@ -22,8 +22,11 @@ import {
   type DefParametro,
 } from '@/lib/instrumentos/tipos';
 import { BANCOS, nombrePad } from '@/lib/pads/formato';
+import { OPCIONES_ACORDE, textoTonalidad } from '@/lib/musica/teoria';
 import {
+  $acordeDirecto,
   $estadoCanales,
+  $notasEnDirecto,
   $instrumentoElegido,
   $octavaTecladoPc,
   $progresoBancos,
@@ -32,6 +35,7 @@ import {
   borrarCanal,
   cambiarParametroCanal,
   duplicarCanal,
+  elegirAcordeDirecto,
   ponerFuenteSampler,
   reintentarCanal,
   renombrarCanal,
@@ -40,9 +44,10 @@ import {
 } from '@/stores/instrumentos';
 import { muestraVigente } from '@/stores/pads';
 import { $proyecto } from '@/stores/sampler';
-import { tecladoDe } from '@/stores/ventanas';
+import { abrirVentana, tecladoDe } from '@/stores/ventanas';
 
 const clasePequeno = `${claseBoton} !px-2 !py-1 !text-xs`;
+const SIN_NOTAS: ReadonlySet<number> = new Set();
 
 const esCampoDeTexto = (objetivo: EventTarget | null): boolean =>
   objetivo instanceof HTMLElement &&
@@ -153,8 +158,9 @@ export const PanelInstrumento = () => {
   const estados = useStore($estadoCanales);
   const progresos = useStore($progresoBancos);
   const octava = useStore($octavaTecladoPc);
+  const acorde = useStore($acordeDirecto);
   const fuentes = useFuentesSampler();
-  const [encendidas, setEncendidas] = useState<ReadonlySet<number>>(new Set());
+  const enDirecto = useStore($notasEnDirecto);
   const canal = proyecto?.secuenciador.canales.find((otro) => otro.id === id);
 
   // Teclado del ordenador como piano, con la ventana del instrumento delante
@@ -162,7 +168,6 @@ export const PanelInstrumento = () => {
     if (canal === undefined) return;
     const idCanal = canal.id;
     const notasPc = new Map<string, number>();
-    const actualizar = (): void => setEncendidas(new Set(notasPc.values()));
     const alPulsar = (evento: KeyboardEvent): void => {
       if (!tecladoDe('instrumento') || esCampoDeTexto(evento.target)) return;
       if (evento.metaKey || evento.ctrlKey || evento.altKey) return;
@@ -184,18 +189,15 @@ export const PanelInstrumento = () => {
       const nota = NOTA_TECLA_Z + $octavaTecladoPc.get() * 12 + semitonos;
       tocarEnDirecto(`pc:${evento.code}`, idCanal, nota, evento.shiftKey ? 127 : 100);
       notasPc.set(evento.code, nota);
-      actualizar();
     };
     const alSoltar = (evento: KeyboardEvent): void => {
       if (!notasPc.has(evento.code)) return;
       soltarEnDirecto(`pc:${evento.code}`);
       notasPc.delete(evento.code);
-      actualizar();
     };
     const soltarTodas = (): void => {
       for (const codigo of notasPc.keys()) soltarEnDirecto(`pc:${codigo}`);
       notasPc.clear();
-      actualizar();
     };
     window.addEventListener('keydown', alPulsar);
     window.addEventListener('keyup', alSoltar);
@@ -294,6 +296,14 @@ export const PanelInstrumento = () => {
             className="rounded-md border border-borde-fuerte bg-fondo px-1 py-1 text-xs"
           />
         </label>
+        <button
+          type="button"
+          className={clasePequeno}
+          onClick={() => abrirVentana('pianoRoll')}
+          title="Abrir sus notas en el piano roll (F7)"
+        >
+          Piano roll
+        </button>
         <button type="button" className={clasePequeno} onClick={() => duplicarCanal(canal.id)}>
           Duplicar
         </button>
@@ -387,8 +397,35 @@ export const PanelInstrumento = () => {
       </div>
 
       <div className="mt-auto space-y-1">
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <label className="flex items-center gap-1">
+            <span className="text-texto-suave">Acorde</span>
+            <select
+              className="rounded-md border border-borde-fuerte bg-fondo px-2 py-1 text-xs"
+              value={acorde}
+              onChange={(evento) => elegirAcordeDirecto(evento.target.value)}
+              title="Con un acorde, cada tecla (del ordenador, de la pantalla o de la MPD) toca el acorde entero, y al grabar se graban todas sus notas"
+            >
+              {OPCIONES_ACORDE.map((opcion) => (
+                <option key={opcion.id} value={opcion.id}>
+                  {opcion.id === 'nota' ? 'Sin acorde (una nota)' : opcion.texto}
+                </option>
+              ))}
+            </select>
+          </label>
+          {(acorde === 'triada' || acorde === 'cuatriada') && proyecto !== null && (
+            <span className="text-texto-suave">
+              Escala del proyecto: {textoTonalidad(proyecto.tonalidad)}
+            </span>
+          )}
+        </div>
         <div className="overflow-x-auto pb-1">
-          <TecladoPiano canal={canal.id} desde={desdeTeclado} octavas={4} encendidas={encendidas} />
+          <TecladoPiano
+            canal={canal.id}
+            desde={desdeTeclado}
+            octavas={4}
+            encendidas={enDirecto.get(canal.id) ?? SIN_NOTAS}
+          />
         </div>
         <p className="text-[11px] text-texto-suave">
           Teclado del ordenador (con esta ventana delante): Z S X D C V… y Q 2 W 3 E R… · - y =

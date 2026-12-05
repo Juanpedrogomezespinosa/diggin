@@ -67,6 +67,29 @@ export type IdAcorde = (typeof ACORDES)[number]['id'];
 export type Herramienta =
   { tipo: 'nota' } | { tipo: 'acorde'; acorde: IdAcorde } | { tipo: 'diatonico'; notas: 3 | 4 };
 
+/** Opciones de acorde: una nota, acordes de la escala o acordes fijos (piano roll y directo). */
+export const OPCIONES_ACORDE: readonly { id: string; texto: string; herramienta: Herramienta }[] = [
+  { id: 'nota', texto: 'Nota', herramienta: { tipo: 'nota' } },
+  {
+    id: 'triada',
+    texto: 'Acorde de la escala (3)',
+    herramienta: { tipo: 'diatonico', notas: 3 },
+  },
+  {
+    id: 'cuatriada',
+    texto: 'Acorde de la escala (4)',
+    herramienta: { tipo: 'diatonico', notas: 4 },
+  },
+  ...ACORDES.map((acorde) => ({
+    id: acorde.id,
+    texto: `Acorde ${acorde.nombre}`,
+    herramienta: { tipo: 'acorde', acorde: acorde.id } as const,
+  })),
+];
+
+export const herramientaDe = (id: string): Herramienta =>
+  OPCIONES_ACORDE.find((opcion) => opcion.id === id)?.herramienta ?? { tipo: 'nota' };
+
 const claseDe = (nota: number): number => ((nota % 12) + 12) % 12;
 
 const intervalosDe = (escala: IdEscala): readonly number[] =>

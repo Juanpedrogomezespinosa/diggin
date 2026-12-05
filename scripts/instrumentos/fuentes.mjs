@@ -290,4 +290,30 @@ export const INSTRUMENTOS = [
     duracion: () => 5,
     bucle: [0.4, 0.9],
   },
+  {
+    id: 'campanas-tubulares',
+    nombre: 'Campanas tubulares',
+    ...VCSL,
+    carpeta: 'vcsl/Idiophones/Struck Idiophones/Tubular Bells 2',
+    // Campanas inarmónicas: el detector no sirve; la nota del nombre ya es la de C4 = 60
+    // (comprobado con los parciales 2:3:4 del golpe)
+    doCero: 12,
+    sinAfinacion: true,
+    patron: /TB_hit_(?<nota>[A-G]#?\d)_v(?<v>\d)_(?<rr>\d)\.wav$/,
+    capaDe: ({ v }) => ({ 2: 'suave', 4: 'fuerte' })[v],
+    capas: { suave: [0, 90], fuerte: [91, 127] },
+    rango: [48, 96],
+    duracion: () => 9,
+  },
+  {
+    id: 'tuba-staccato',
+    nombre: 'Tuba staccato',
+    ...VSCO,
+    carpeta: 'vsco/Brass/Tuba/stac',
+    patron: /stac_(?<nota>[A-G]#?\d)_v(?<v>\d)_rr(?<rr>\d)_Sum\.wav$/,
+    capaDe: ({ v }) => ({ 1: 'suave', 2: 'fuerte' })[v],
+    capas: { suave: [0, 85], fuerte: [86, 127] },
+    rango: [26, 70],
+    duracion: () => 1.5,
+  },
 ];

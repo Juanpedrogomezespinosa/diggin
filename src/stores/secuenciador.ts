@@ -82,6 +82,7 @@ import {
   soltarPad,
   transportePlay,
   transporteStop,
+  vaciarPad,
   type Lugar,
 } from '@/stores/pads';
 import { $proyecto, cambiarPads, cambiarSecuenciador } from '@/stores/sampler';
@@ -830,6 +831,28 @@ export const pegarFila = (banco: number, fila: Fila): void => {
 
 export const vaciarFila = (banco: number, fila: Fila): void =>
   cambiarNotas(banco, (notas) => notas.filter((nota) => !esDeFila(nota, fila)));
+
+/** Copia las notas de la fila y la deja vacía, para pegarlas en otra (como cortar). */
+export const cortarFila = (banco: number, fila: Fila): void => {
+  copiarFila(banco, fila);
+  vaciarFila(banco, fila);
+  mostrarMensaje(`Cortadas las notas de ${nombreFila(banco, fila)}: pégalas en otra fila`);
+};
+
+/** Quita el sonido del pad y sus notas de todos los patrones del grupo. */
+export const eliminarPadYNotas = (banco: number, indice: number): void => {
+  const nombre = nombrePad(banco, indice);
+  vaciarPad({ banco, indice });
+  cambiarSecuenciador((config) => ({
+    ...config,
+    patrones: config.patrones.map((patron) =>
+      patron.banco === banco && patron.notas.some((nota) => esDeFila(nota, indice))
+        ? { ...patron, notas: patron.notas.filter((nota) => !esDeFila(nota, indice)) }
+        : patron,
+    ),
+  }));
+  mostrarMensaje(`${nombre} vacío y sin notas`);
+};
 
 /** Un golpe cada `cada` pasos en la fila (sustituye lo que había), como «Fill each» de FL. */
 export const rellenarFila = (banco: number, fila: Fila, cada: number): void => {

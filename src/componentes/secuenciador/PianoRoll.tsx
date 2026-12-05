@@ -10,12 +10,11 @@ import {
 import { GeneradorNotas } from '@/componentes/secuenciador/GeneradorNotas';
 import { claseBoton, clasePanel } from '@/componentes/ui/clases';
 import {
-  ACORDES,
+  OPCIONES_ACORDE,
   ajustarAEscala,
   enEscala,
   notasAcorde,
   textoTonalidad,
-  type Herramienta,
 } from '@/lib/musica/teoria';
 import { NOTA_BASE_INSTRUMENTO } from '@/lib/instrumentos/formato';
 import { nombrePad } from '@/lib/pads/formato';
@@ -105,21 +104,7 @@ const valorCorto = (parametro: IdParametroNota, valor: number): string => {
   }
 };
 
-/** Opciones del selector de herramienta: una nota, acordes de la escala o acordes fijos. */
-const HERRAMIENTAS: readonly { id: string; texto: string; herramienta: Herramienta }[] = [
-  { id: 'nota', texto: 'Nota', herramienta: { tipo: 'nota' } },
-  { id: 'triada', texto: 'Acorde de la escala (3)', herramienta: { tipo: 'diatonico', notas: 3 } },
-  {
-    id: 'cuatriada',
-    texto: 'Acorde de la escala (4)',
-    herramienta: { tipo: 'diatonico', notas: 4 },
-  },
-  ...ACORDES.map((acorde) => ({
-    id: acorde.id,
-    texto: `Acorde ${acorde.nombre}`,
-    herramienta: { tipo: 'acorde', acorde: acorde.id } as const,
-  })),
-];
+const HERRAMIENTAS = OPCIONES_ACORDE;
 
 type Arrastre =
   | {

@@ -21,6 +21,7 @@ import {
 } from '@/lib/instrumentos/tipos';
 import { dbAGanancia } from '@/lib/instrumentos/voces';
 import { pistaPorNombre } from '@/lib/mezcla/formato';
+import { TONALIDAD_POR_DEFECTO, herramientaDe, notasAcorde } from '@/lib/musica/teoria';
 import { nombreNota } from '@/lib/pads/midi';
 import { canalesDeGrupo, crearId } from '@/lib/secuenciador/formato';
 import { esAudioKit, sonidoKit } from '@/lib/secuenciador/kit';
@@ -46,6 +47,32 @@ export const $estadoCanales = atom<Readonly<Record<string, EstadoCanal>>>({});
 export const $progresoBancos = atom<Readonly<Record<string, number>>>({});
 /** Octava del teclado del ordenador (0 = la fila de abajo empieza en el Do central). */
 export const $octavaTecladoPc = atom(0);
+
+const CLAVE_ACORDE = 'diggin-acorde-directo';
+const acordeGuardado = (): string => {
+  try {
+    return localStorage.getItem(CLAVE_ACORDE) ?? 'nota';
+  } catch {
+    return 'nota';
+  }
+};
+/**
+ * Modo acorde al tocar en directo (teclado del ordenador, teclado en pantalla y MPD): con
+ * una tecla suena el acorde entero. «nota» lo apaga. Se guarda en el navegador.
+ */
+export const $acordeDirecto = atom<string>(
+  typeof window === 'undefined' ? 'nota' : acordeGuardado(),
+);
+export const elegirAcordeDirecto = (id: string): void => {
+  $acordeDirecto.set(id);
+  try {
+    localStorage.setItem(CLAVE_ACORDE, id);
+  } catch {
+    // Sin almacenamiento, el modo dura lo que la sesión
+  }
+};
+/** Fuentes que tocan una persona (no el piano roll ni el secuenciador): les llega el acorde. */
+const FUENTES_CON_ACORDE = ['pc:', 'pantalla', 'teclado-musical:'];
 
 type Montado = {
   definicion: DefinicionInstrumento;
@@ -216,7 +243,23 @@ const canalDe = (id: string): CanalInstrumento | undefined =>
   $proyecto.get()?.secuenciador.canales.find((canal) => canal.id === id);
 
 /** Notas pulsadas en directo, por fuente ("pc:KeyA", "mpd:36", "pantalla:60"). */
-const pulsadas = new Map<string, { canal: string; nota: number }>();
+const pulsadas = new Map<string, { canal: string; notas: readonly number[] }>();
+
+/** Notas que suenan en directo en cada canal (para encender las teclas, acordes incluidos). */
+export const $notasEnDirecto = atom<ReadonlyMap<string, ReadonlySet<number>>>(new Map());
+const publicarPulsadas = (): void => {
+  const porCanal = new Map<string, Set<number>>();
+  for (const { canal, notas } of pulsadas.values()) {
+    const conjunto = porCanal.get(canal) ?? new Set<number>();
+    for (const n of notas) conjunto.add(n);
+    porCanal.set(canal, conjunto);
+  }
+  $notasEnDirecto.set(porCanal);
+};
+
+/** Fuente de cada nota de un acorde: la primera, la de la tecla; las demás, con «#n». */
+const subfuente = (fuente: string, indice: number): string =>
+  indice === 0 ? fuente : `${fuente}#${indice}`;
 
 export const tocarEnDirecto = (
   fuente: string,
@@ -230,18 +273,33 @@ export const tocarEnDirecto = (
   const contexto = obtenerContexto();
   if (pulsadas.has(fuente)) soltarEnDirecto(fuente);
   const ahora = contexto.currentTime;
-  montado.instancia.notaOn(nota, velocidad, ahora);
-  pulsadas.set(fuente, { canal: idCanal, nota });
-  for (const oyente of oyentesNotas) oyente(fuente, canal, nota, velocidad, ahora);
+  const conAcorde = FUENTES_CON_ACORDE.some((prefijo) => fuente.startsWith(prefijo));
+  const notas = conAcorde
+    ? notasAcorde(
+        nota,
+        herramientaDe($acordeDirecto.get()),
+        $proyecto.get()?.tonalidad ?? TONALIDAD_POR_DEFECTO,
+      ).filter((n) => n >= 0 && n <= 127)
+    : [nota];
+  pulsadas.set(fuente, { canal: idCanal, notas });
+  publicarPulsadas();
+  notas.forEach((n, indice) => {
+    montado.instancia.notaOn(n, velocidad, ahora);
+    for (const oyente of oyentesNotas)
+      oyente(subfuente(fuente, indice), canal, n, velocidad, ahora);
+  });
 };
 
 export const soltarEnDirecto = (fuente: string): void => {
   const pulsada = pulsadas.get(fuente);
   if (pulsada === undefined) return;
   pulsadas.delete(fuente);
+  publicarPulsadas();
   const ahora = obtenerContexto().currentTime;
-  montados.get(pulsada.canal)?.instancia.notaOff(pulsada.nota, ahora);
-  for (const oyente of oyentesSueltas) oyente(fuente, ahora);
+  pulsada.notas.forEach((n, indice) => {
+    montados.get(pulsada.canal)?.instancia.notaOff(n, ahora);
+    for (const oyente of oyentesSueltas) oyente(subfuente(fuente, indice), ahora);
+  });
 };
 
 /** Nota del secuenciador, programada en el reloj del audio. */
@@ -261,6 +319,7 @@ export const pedalSostenido = (idCanal: string, pisado: boolean): void =>
 
 export const pararInstrumentos = (): void => {
   pulsadas.clear();
+  publicarPulsadas();
   for (const montado of montados.values()) montado.instancia.pararTodo();
 };
 
