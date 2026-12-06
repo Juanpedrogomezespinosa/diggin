@@ -1173,11 +1173,25 @@ export const PUNTOS_PARTIDA: Record<IdPuntoPartida, DatosPuntoPartida> = {
   },
 };
 
-/** Filtros completos de un preset de la biblioteca, con sus secciones generadas. */
+/**
+ * Filtros completos de un preset de la biblioteca, con sus secciones generadas.
+ * Los presets dan estructuras largas (unos 3 minutos) salvo que digan otra cosa.
+ */
 export const filtrosDePunto = (id: IdPuntoPartida): Filtros => {
-  const filtros: Filtros = { ...FILTROS_POR_DEFECTO, ...PUNTOS_PARTIDA[id].cambios, semilla: null };
+  const filtros: Filtros = {
+    ...FILTROS_POR_DEFECTO,
+    duracion: 'larga',
+    ...PUNTOS_PARTIDA[id].cambios,
+    semilla: null,
+  };
   return {
     ...filtros,
-    secciones: generarSecciones(filtros.plantilla, filtros.principal, filtros.capas),
+    secciones: generarSecciones(
+      filtros.plantilla,
+      filtros.principal,
+      filtros.capas,
+      filtros.duracion,
+      filtros.bpm,
+    ),
   };
 };

@@ -16,6 +16,7 @@ export const FILTROS_POR_DEFECTO: Filtros = {
   principal: 'rhodes',
   capas: ['seccionCuerdas'],
   plantilla: 'soloRepeticionCapa',
-  secciones: generarSecciones('soloRepeticionCapa', 'rhodes', ['seccionCuerdas']),
+  duracion: 'corta',
+  secciones: generarSecciones('soloRepeticionCapa', 'rhodes', ['seccionCuerdas'], 'corta', 90),
   semilla: null,
 };

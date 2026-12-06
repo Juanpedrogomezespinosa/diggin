@@ -3,7 +3,7 @@ import { claseBoton } from '@/componentes/ui/clases';
 import { Contador, GrupoCasillas, GrupoRadios } from '@/componentes/ui/controles';
 import { ETIQUETAS_TIPO_SECCION } from '@/datos/descriptores';
 import { INSTRUMENTOS, type IdInstrumento } from '@/datos/instrumentos';
-import { DATOS_PLANTILLAS } from '@/datos/plantillas';
+import { DATOS_PLANTILLAS, ETIQUETAS_DURACION } from '@/datos/plantillas';
 import { useFiltros } from '@/hooks/useGenerador';
 import { COMPASES_MAXIMOS } from '@/lib/construirPrompt';
 import { duracionCompases, formatearTiempo } from '@/lib/duracion';
@@ -11,12 +11,13 @@ import {
   actualizarSeccion,
   alternarInstrumentoSeccion,
   anadirSeccion,
+  cambiarDuracion,
   cambiarPlantilla,
   moverSeccion,
   quitarSeccion,
   regenerarSecciones,
 } from '@/stores/generador';
-import { PLANTILLAS, TIPOS_SECCION, type Seccion } from '@/tipos/filtros';
+import { DURACIONES, PLANTILLAS, TIPOS_SECCION, type Seccion } from '@/tipos/filtros';
 
 const claseBotonIcono =
   'rounded-md border border-borde-fuerte bg-superficie px-2 py-1 text-sm text-texto hover:bg-superficie-alta focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-acento disabled:cursor-not-allowed disabled:opacity-30';
@@ -132,6 +133,17 @@ export const EditorSecciones = () => {
 
   return (
     <div className="space-y-4">
+      <GrupoRadios
+        leyenda="Duración"
+        opciones={DURACIONES.map((valor) => ({ valor, etiqueta: ETIQUETAS_DURACION[valor] }))}
+        valor={filtros.duracion}
+        alCambiar={cambiarDuracion}
+      />
+      <p className="-mt-2 text-xs text-texto-suave">
+        {filtros.duracion === 'larga'
+          ? 'Unos 3 minutos al tempo actual, con variaciones y un breakdown. En Gemini, usa la duración "Estándar".'
+          : 'Unos 30 segundos, para la duración "Corta" de Gemini.'}
+      </p>
       <GrupoRadios
         leyenda="Plantilla"
         opciones={PLANTILLAS.map((valor) => ({

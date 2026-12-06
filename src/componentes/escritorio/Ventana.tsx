@@ -102,7 +102,7 @@ export const Ventana = ({
       aria-label={titulo ?? datos.titulo}
       aria-hidden={!visible}
       onPointerDownCapture={() => alFrente(id)}
-      className={`fixed flex flex-col overflow-hidden rounded-lg border bg-panel shadow-2xl shadow-black/60 ${
+      className={`fixed flex flex-col overflow-clip rounded-lg border bg-panel shadow-2xl shadow-black/60 ${
         delante ? 'border-acento/70' : 'border-borde-fuerte'
       }`}
       style={{
@@ -150,8 +150,11 @@ export const Ventana = ({
         </span>
       </div>
       {/* Los paneles de dentro pierden su marco: ya lo pone la ventana (salvo a pantalla
-          completa, que necesitan su fondo para tapar lo de detrás) */}
-      <div className="min-h-0 flex-1 overflow-auto [&>section]:!rounded-none [&>section]:!border-0 [&>section:not([data-completa])]:!bg-transparent">
+          completa, que necesitan su fondo para tapar lo de detrás). El marco recorta con overflow-clip y no
+          con overflow-hidden: un marco con hidden se puede desplazar por código, y al pulsar un
+          filtro el navegador lo desplazaba para enseñar el input oculto (sr-only), dejando la
+          ventana en negro. Con relative, esos inputs quedan dentro de la zona con scroll */}
+      <div className="relative min-h-0 flex-1 overflow-auto [&>section]:!rounded-none [&>section]:!border-0 [&>section:not([data-completa])]:!bg-transparent">
         {children}
       </div>
       {!estado.maximizada && (

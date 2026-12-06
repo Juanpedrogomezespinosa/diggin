@@ -5,6 +5,7 @@ import { IDS_REFERENCIAS } from '@/datos/referenciasArtistas';
 import {
   ANIMOS,
   BLOQUES_SORPRESA,
+  DURACIONES,
   ESTILOS,
   EXCLUSIONES,
   FEELS,
@@ -95,6 +96,9 @@ export const normalizarFiltros = (valor: unknown): Filtros => {
   const principal = opcion(IDS_INSTRUMENTOS, o['principal'], d.principal);
   const capas = listaDeOpciones(IDS_INSTRUMENTOS, o['capas'], d.capas);
   const plantilla = opcion(PLANTILLAS, o['plantilla'], d.plantilla);
+  // Los filtros guardados antes de existir la duración eran todos cortos
+  const duracion = opcion(DURACIONES, o['duracion'], 'corta');
+  const bpm = numero(o['bpm'], d.bpm);
   const seccionesLeidas = Array.isArray(o['secciones'])
     ? (o['secciones'] as unknown[])
         .map(normalizarSeccion)
@@ -103,7 +107,7 @@ export const normalizarFiltros = (valor: unknown): Filtros => {
 
   return {
     estilo: opcion(ESTILOS, o['estilo'], d.estilo),
-    bpm: numero(o['bpm'], d.bpm),
+    bpm,
     feel: opcion(FEELS, o['feel'], d.feel),
     swing: numero(o['swing'], d.swing),
     tonica: opcion(TONICAS, o['tonica'], d.tonica),
@@ -115,8 +119,11 @@ export const normalizarFiltros = (valor: unknown): Filtros => {
     principal,
     capas,
     plantilla,
+    duracion,
     secciones:
-      seccionesLeidas.length > 0 ? seccionesLeidas : generarSecciones(plantilla, principal, capas),
+      seccionesLeidas.length > 0
+        ? seccionesLeidas
+        : generarSecciones(plantilla, principal, capas, duracion, bpm),
     semilla: typeof semilla === 'number' && Number.isFinite(semilla) ? semilla : null,
   };
 };

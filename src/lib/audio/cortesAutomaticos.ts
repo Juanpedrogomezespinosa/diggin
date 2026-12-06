@@ -94,11 +94,18 @@ export const seccionesDesdeFiltros = (filtros: Filtros): SeccionCompases[] => {
   });
 };
 
+const PREFIJOS_SECCION: Record<TipoSeccion, string> = {
+  solo: 'Solo: ',
+  repeticion: 'Repetición: ',
+  capa: '',
+  variacion: 'Variación: ',
+  breakdown: 'Breakdown: ',
+};
+
 const nombreSeccion = (seccion: SeccionCompases, numero: number): string => {
   const quienes =
     seccion.tipo === 'capa' ? seccion.instrumentos.join(' + ') : seccion.instrumentos.join(', ');
-  const prefijo =
-    seccion.tipo === 'repeticion' ? 'Repetición: ' : seccion.tipo === 'solo' ? 'Solo: ' : '';
+  const prefijo = PREFIJOS_SECCION[seccion.tipo];
   return `${numero} · ${prefijo}${quienes}`;
 };
 
