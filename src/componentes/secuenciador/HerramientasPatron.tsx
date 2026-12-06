@@ -2,8 +2,7 @@ import { useStore } from '@nanostores/react';
 import { useState } from 'react';
 import { claseBoton } from '@/componentes/ui/clases';
 import { generarSemilla } from '@/lib/aleatorio';
-import { nombrePad } from '@/lib/pads/formato';
-import { PASOS_MAXIMOS } from '@/lib/secuenciador/formato';
+import { PASOS_MAXIMOS, type Fila } from '@/lib/secuenciador/formato';
 import {
   $hayFilaCopiada,
   bateriaAleatoriaPatron,
@@ -11,6 +10,7 @@ import {
   desplazarPatron,
   duplicarPatron,
   humanizarPatron,
+  nombreFila,
   pegarFila,
   rellenarFila,
   vaciarFila,
@@ -23,8 +23,8 @@ const HUMANIZAR = { tiempo: 0.12, velocidad: 14 } as const;
 
 type Props = {
   banco: number;
-  /** Fila del pad elegido en este grupo, o null. */
-  fila: number | null;
+  /** Fila elegida en este grupo (pad o instrumento), o null. */
+  fila: Fila | null;
   largo: number;
 };
 
@@ -101,11 +101,11 @@ export const HerramientasPatron = ({ banco, fila, largo }: Props) => {
 
       <div className="flex flex-wrap items-center gap-1.5">
         <span className="w-14 truncate text-texto-suave">
-          {fila === null ? 'Fila' : nombrePad(banco, fila)}
+          {fila === null ? 'Fila' : nombreFila(banco, fila)}
         </span>
         {fila === null ? (
           <span className="text-texto-suave">
-            Elige un pad (clic en su nombre) para sus herramientas
+            Elige un pad o un instrumento (clic en su nombre) para sus herramientas
           </span>
         ) : (
           <>
@@ -161,14 +161,16 @@ export const HerramientasPatron = ({ banco, fila, largo }: Props) => {
             >
               Humanizar
             </button>
-            <button
-              type="button"
-              className={clasePequeno}
-              onClick={() => bateriaAleatoriaPatron(banco, fila, densidad)}
-              title="Un ritmo al azar para este pad, según su papel"
-            >
-              🎲
-            </button>
+            {typeof fila === 'number' && (
+              <button
+                type="button"
+                className={clasePequeno}
+                onClick={() => bateriaAleatoriaPatron(banco, fila, densidad)}
+                title="Un ritmo al azar para este pad, según su papel"
+              >
+                🎲
+              </button>
+            )}
           </>
         )}
       </div>

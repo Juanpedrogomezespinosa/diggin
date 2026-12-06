@@ -40,4 +40,6 @@ export const ETIQUETAS_TIPO_SECCION: Record<TipoSeccion, string> = {
   solo: 'Solo',
   repeticion: 'Repetición',
   capa: 'Entra capa',
+  variacion: 'Variación',
+  breakdown: 'Breakdown',
 };

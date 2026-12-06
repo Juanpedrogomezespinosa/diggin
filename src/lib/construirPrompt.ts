@@ -6,6 +6,7 @@ import {
 } from '@/datos/descriptores';
 import { DATOS_ESTILOS } from '@/datos/estilos';
 import { DATOS_EXCLUSIONES } from '@/datos/exclusiones';
+import { SEGUNDOS_LARGA } from '@/datos/plantillas';
 import { INSTRUMENTOS, type IdInstrumento } from '@/datos/instrumentos';
 import { REFERENCIAS_ARTISTAS } from '@/datos/referenciasArtistas';
 import { DATOS_TONICAS } from '@/datos/tonicas';
@@ -79,6 +80,17 @@ const textoSeccion = (
       }
       const verbo = nuevos.length === 1 ? 'joins' : 'join';
       return `${mayusculaInicial(terminos(nuevos))} ${verbo} the ${terminos(previos)}${coletilla}`;
+    }
+    case 'variacion': {
+      const quien =
+        instrumentos.length === 1
+          ? `the ${quienes} alone plays a new variation of the melody over the same chords, nothing else playing`
+          : `the ${quienes} play a new variation of the melody over the same chords${excluyePercusion ? ', still no drums or percussion' : ''}`;
+      return `Variation for ${seccion.compases} bars: ${quien}`;
+    }
+    case 'breakdown': {
+      const verbo = instrumentos.length === 1 ? 'remains' : 'remain';
+      return `Breakdown for ${seccion.compases} bars: everything else drops out, only the ${quienes} ${verbo}, sparse and quiet, nothing else playing`;
     }
   }
 };
@@ -216,14 +228,21 @@ export const construirPrompt = (filtros: Filtros): ResultadoPrompt => {
 
   const duracionSegundos = inicio;
   const duracion = duracionSegundos <= DURACION_CORTA + MARGEN_CORTA ? 'Corta' : 'Estándar';
-  if (duracion === 'Corta' && duracionSegundos > DURACION_CORTA) {
+  if (filtros.duracion === 'larga') {
+    // Con el BPM cambiado, la estructura larga se aleja de los 3 minutos
+    const desvio = Math.abs(duracionSegundos - SEGUNDOS_LARGA) / SEGUNDOS_LARGA;
+    if (lineas.length > 0 && desvio > 0.2) {
+      avisos.push(
+        `La estructura dura ${formatearTiempo(duracionSegundos)}, lejos de los 3 minutos de la duración larga. Pulsa "Restablecer plantilla" para ajustarla al tempo actual.`,
+      );
+    }
+  } else if (duracion === 'Corta' && duracionSegundos > DURACION_CORTA) {
     avisos.push(
       `La estructura dura ${formatearTiempo(duracionSegundos)}; una pista "Corta" dura unos ${DURACION_CORTA} s y puede cortar el final de la última sección.`,
     );
-  }
-  if (duracion === 'Estándar') {
+  } else if (duracion === 'Estándar') {
     avisos.push(
-      `La estructura dura ${formatearTiempo(duracionSegundos)}, bastante más que una pista "Corta" (unos ${DURACION_CORTA} s). Usa "Estándar" o reduce compases.`,
+      `La estructura dura ${formatearTiempo(duracionSegundos)}, bastante más que una pista "Corta" (unos ${DURACION_CORTA} s). Usa "Estándar", reduce compases o elige la duración larga en Estructura.`,
     );
   }
 

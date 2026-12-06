@@ -113,7 +113,13 @@ export const generarSorpresa = (
     principal,
     capas,
     secciones: libre('instrumentos')
-      ? generarSecciones(filtros.plantilla, principal, capas)
+      ? generarSecciones(
+          filtros.plantilla,
+          principal,
+          capas,
+          filtros.duracion,
+          libre('tempo') ? bpmAzar : filtros.bpm,
+        )
       : filtros.secciones,
     semilla: semillaLimitada,
   };

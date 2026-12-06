@@ -53,6 +53,10 @@ export const PLANTILLAS = [
 ] as const;
 export type Plantilla = (typeof PLANTILLAS)[number];
 
+/** Duración de la estructura: corta (unos 30 s) o larga (unos 3 minutos). */
+export const DURACIONES = ['corta', 'larga'] as const;
+export type Duracion = (typeof DURACIONES)[number];
+
 /** Bloques que el modo sorpresa puede cambiar. Los bloqueados (candado) se respetan. */
 export const BLOQUES_SORPRESA = [
   'estilo',
@@ -68,8 +72,10 @@ export type BloqueSorpresa = (typeof BLOQUES_SORPRESA)[number];
  * - solo: suenan solo los instrumentos indicados ("nothing else playing").
  * - repeticion: se repiten los mismos compases de la sección anterior.
  * - capa: entran instrumentos nuevos sobre los anteriores.
+ * - variacion: los mismos instrumentos tocan una variación de la melodía sobre los mismos acordes.
+ * - breakdown: el resto se calla y quedan los indicados, escasos y suaves.
  */
-export const TIPOS_SECCION = ['solo', 'repeticion', 'capa'] as const;
+export const TIPOS_SECCION = ['solo', 'repeticion', 'capa', 'variacion', 'breakdown'] as const;
 export type TipoSeccion = (typeof TIPOS_SECCION)[number];
 
 export type Seccion = {
@@ -98,6 +104,8 @@ export type Filtros = {
   /** Instrumentos que entran después del principal. */
   capas: IdInstrumento[];
   plantilla: Plantilla;
+  /** Duración con la que se generan las secciones al aplicar una plantilla. */
+  duracion: Duracion;
   secciones: Seccion[];
   /** Semilla del último modo sorpresa, para poder repetirlo. null = ninguna. */
   semilla: number | null;

@@ -25,6 +25,7 @@ import {
   type Lugar,
 } from '@/stores/pads';
 import { $proyecto, asignarCorteAPad } from '@/stores/sampler';
+import { tecladoPianoActivo } from '@/stores/instrumentos';
 import { tecladoDe } from '@/stores/ventanas';
 
 /** Tipos de lo que se arrastra sobre un pad. */
@@ -104,6 +105,8 @@ export const RejillaPads = () => {
         return;
       }
       if (evento.metaKey || evento.ctrlKey || evento.altKey) return;
+      // Con el piano roll de un instrumento delante, las letras tocan el instrumento
+      if (tecladoPianoActivo()) return;
       const indice = TECLAS[evento.code];
       if (indice !== undefined) {
         evento.preventDefault();

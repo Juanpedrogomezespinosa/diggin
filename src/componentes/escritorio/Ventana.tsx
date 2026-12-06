@@ -26,7 +26,16 @@ type Arrastre =
  * desde la esquina, se maximiza con doble clic y pasa al frente al tocarla. Cerrada,
  * su contenido sigue montado (escondido), para que no pierda su estado.
  */
-export const Ventana = ({ id, children }: { id: IdVentana; children: ReactNode }) => {
+export const Ventana = ({
+  id,
+  titulo,
+  children,
+}: {
+  id: IdVentana;
+  /** Título propio (la ventana de un instrumento lleva el nombre del canal). */
+  titulo?: string;
+  children: ReactNode;
+}) => {
   const ventanas = useStore($ventanas);
   const orden = useStore($ordenVentanas);
   const ocultas = useStore($ventanasOcultas);
@@ -90,10 +99,10 @@ export const Ventana = ({ id, children }: { id: IdVentana; children: ReactNode }
   return (
     <div
       role="dialog"
-      aria-label={datos.titulo}
+      aria-label={titulo ?? datos.titulo}
       aria-hidden={!visible}
       onPointerDownCapture={() => alFrente(id)}
-      className={`fixed flex flex-col overflow-hidden rounded-lg border bg-panel shadow-2xl shadow-black/60 ${
+      className={`fixed flex flex-col overflow-clip rounded-lg border bg-panel shadow-2xl shadow-black/60 ${
         delante ? 'border-acento/70' : 'border-borde-fuerte'
       }`}
       style={{
@@ -115,7 +124,7 @@ export const Ventana = ({ id, children }: { id: IdVentana; children: ReactNode }
         onDoubleClick={() => alternarMaximizada(id)}
         title="Arrastra para mover · doble clic: maximizar"
       >
-        <span className="font-semibold">{datos.titulo}</span>
+        <span className="truncate font-semibold">{titulo ?? datos.titulo}</span>
         {datos.tecla !== null && (
           <span className="rounded border border-borde-fuerte px-1 font-mono text-[10px] text-texto-suave">
             {datos.tecla}
@@ -133,15 +142,19 @@ export const Ventana = ({ id, children }: { id: IdVentana; children: ReactNode }
           <button
             type="button"
             onClick={() => cerrarVentana(id)}
-            aria-label={`Cerrar ${datos.titulo}`}
+            aria-label={`Cerrar ${titulo ?? datos.titulo}`}
             className="h-6 w-6 rounded text-texto-suave hover:bg-red-900 hover:text-texto"
           >
             ✕
           </button>
         </span>
       </div>
-      {/* Los paneles de dentro pierden su marco: ya lo pone la ventana */}
-      <div className="min-h-0 flex-1 overflow-auto [&>section]:!rounded-none [&>section]:!border-0 [&>section]:!bg-transparent">
+      {/* Los paneles de dentro pierden su marco: ya lo pone la ventana (salvo a pantalla
+          completa, que necesitan su fondo para tapar lo de detrás). El marco recorta con overflow-clip y no
+          con overflow-hidden: un marco con hidden se puede desplazar por código, y al pulsar un
+          filtro el navegador lo desplazaba para enseñar el input oculto (sr-only), dejando la
+          ventana en negro. Con relative, esos inputs quedan dentro de la zona con scroll */}
+      <div className="relative min-h-0 flex-1 overflow-auto [&>section]:!rounded-none [&>section]:!border-0 [&>section:not([data-completa])]:!bg-transparent">
         {children}
       </div>
       {!estado.maximizada && (

@@ -80,6 +80,8 @@ export type MotorPads = {
   sonidoDe: (clave: string) => AudioBuffer | undefined;
   /** Salida del máster, ya con los efectos: de aquí se graba el resampleo. */
   salida: AudioNode;
+  /** Entrada de una pista de la mesa (o del máster, con null): ahí suenan los instrumentos. */
+  entradaMezcla: (pista: string | null) => AudioNode;
 };
 
 export const crearMotorPads = async (
@@ -279,5 +281,6 @@ export const crearMotorPads = async (
     ahora: () => contexto.currentTime,
     sonidoDe: (clave) => sonidos.get(clave),
     salida: mezcla.salida,
+    entradaMezcla: mezcla.entradaDe,
   };
 };

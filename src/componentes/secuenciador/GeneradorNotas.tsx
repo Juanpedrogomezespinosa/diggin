@@ -22,9 +22,11 @@ import { nombreNota } from '@/lib/pads/midi';
 import {
   LARGOS_PATRON,
   PASOS_MAXIMOS,
-  TONO_NOTA,
   type DatosNota,
   type Nota,
+  datosDeFila,
+  limitesTono,
+  type Fila,
 } from '@/lib/secuenciador/formato';
 import { mostrarMensaje } from '@/stores/interfaz';
 import { cambiarLargo, sustituirNotas } from '@/stores/secuenciador';
@@ -60,7 +62,7 @@ const PASOS_ARPEGIO = [
 
 type Props = {
   banco: number;
-  fila: number;
+  fila: Fila;
   notaRaiz: number;
   tonalidad: Tonalidad;
   largo: number;
@@ -128,9 +130,16 @@ export const GeneradorNotas = ({
   const aDatos = (generadas: readonly NotaGenerada[]): DatosNota[] =>
     generadas.map((g) => {
       let tono = g.nota - notaRaiz;
-      while (tono > TONO_NOTA.maximo) tono -= 12;
-      while (tono < TONO_NOTA.minimo) tono += 12;
-      return { fila, inicio: g.inicio, duracion: g.duracion, tono, velocidad: g.velocidad };
+      const limites = limitesTono(fila);
+      while (tono > limites.maximo) tono -= 12;
+      while (tono < limites.minimo) tono += 12;
+      return {
+        ...datosDeFila(fila),
+        inicio: g.inicio,
+        duracion: g.duracion,
+        tono,
+        velocidad: g.velocidad,
+      };
     });
   const aEntrada = (lista: readonly Nota[]) =>
     lista.map((n) => ({

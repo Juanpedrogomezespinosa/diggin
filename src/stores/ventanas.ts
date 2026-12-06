@@ -16,6 +16,7 @@ export const IDS_VENTANA = [
   'editor',
   'prompts',
   'midi',
+  'instrumento',
 ] as const;
 export type IdVentana = (typeof IDS_VENTANA)[number];
 
@@ -61,6 +62,7 @@ export const VENTANAS: Record<IdVentana, DatosVentana> = {
   },
   sampler: { titulo: 'Sampler', tecla: 'F8', porDefecto: ventana(80, 110, 1200, 680) },
   editor: { titulo: 'Editor de audio', tecla: 'F10', porDefecto: ventana(120, 130, 1200, 660) },
+  instrumento: { titulo: 'Instrumento', tecla: null, porDefecto: ventana(180, 140, 900, 560) },
   midi: {
     titulo: 'MIDI, MPD226 e interpretación',
     tecla: null,
@@ -159,7 +161,7 @@ export const alternarOcultas = (): void => $ventanasOcultas.set(!$ventanasOculta
  * Ventanas con atajos propios que chocan con los del secuenciador (el espacio, las letras
  * que tocan los pads): mientras una de ellas está delante, las teclas son suyas.
  */
-const VENTANAS_CON_TECLADO: readonly IdVentana[] = ['sampler', 'editor', 'prompts'];
+const VENTANAS_CON_TECLADO: readonly IdVentana[] = ['sampler', 'editor', 'prompts', 'instrumento'];
 
 /** La ventana con teclado propio que está delante, o null si el teclado es del secuenciador. */
 export const ventanaConTeclado = (): IdVentana | null => {
@@ -167,6 +169,13 @@ export const ventanaConTeclado = (): IdVentana | null => {
   const ventanas = $ventanas.get();
   const delante = [...$ordenVentanas.get()].reverse().find((id) => ventanas[id].abierta);
   return delante !== undefined && VENTANAS_CON_TECLADO.includes(delante) ? delante : null;
+};
+
+/** La ventana abierta que está delante (o null si no hay o están escondidas). */
+export const ventanaDelante = (): IdVentana | null => {
+  if ($ventanasOcultas.get()) return null;
+  const ventanas = $ventanas.get();
+  return [...$ordenVentanas.get()].reverse().find((id) => ventanas[id].abierta) ?? null;
 };
 
 /** Si las teclas son de esa ventana (null: del secuenciador, los pads y la mesa). */

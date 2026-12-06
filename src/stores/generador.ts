@@ -7,7 +7,14 @@ import { filtrosDePunto, type IdPuntoPartida } from '@/datos/puntosPartida';
 import { BLOQUEOS_POR_DEFECTO, generarSemilla, generarSorpresa } from '@/lib/aleatorio';
 import { construirPrompt } from '@/lib/construirPrompt';
 import { aplicarVariacion, type Variacion } from '@/lib/variaciones';
-import type { BloqueSorpresa, Estilo, Filtros, Plantilla, Seccion } from '@/tipos/filtros';
+import type {
+  BloqueSorpresa,
+  Duracion,
+  Estilo,
+  Filtros,
+  Plantilla,
+  Seccion,
+} from '@/tipos/filtros';
 
 /** Filtros actuales. Compartidos entre todas las islas. */
 export const $filtros = atom<Filtros>(FILTROS_POR_DEFECTO);
@@ -51,7 +58,10 @@ export const restablecerFiltros = (): void => {
 
 // --- Cambios que regeneran las secciones desde la plantilla ---
 
-type EstadoEstructura = Pick<Filtros, 'plantilla' | 'principal' | 'capas' | 'secciones'>;
+type EstadoEstructura = Pick<
+  Filtros,
+  'plantilla' | 'principal' | 'capas' | 'duracion' | 'secciones'
+>;
 
 /**
  * Estado anterior a la última regeneración, solo si se perdieron retoques
@@ -62,9 +72,17 @@ export const $deshacer = atom<EstadoEstructura | null>(null);
 const sinIds = (secciones: readonly Seccion[]): string =>
   JSON.stringify(secciones.map(({ id, ...resto }) => resto));
 
-const regenerar = (cambios: Pick<Filtros, 'plantilla' | 'principal' | 'capas'>): void => {
+type CambiosEstructura = Pick<Filtros, 'plantilla' | 'principal' | 'capas' | 'duracion'>;
+
+const regenerar = (cambios: CambiosEstructura): void => {
   const actual = $filtros.get();
-  const generadas = generarSecciones(actual.plantilla, actual.principal, actual.capas);
+  const generadas = generarSecciones(
+    actual.plantilla,
+    actual.principal,
+    actual.capas,
+    actual.duracion,
+    actual.bpm,
+  );
   const habiaRetoques = sinIds(actual.secciones) !== sinIds(generadas);
   $deshacer.set(
     habiaRetoques
@@ -72,34 +90,52 @@ const regenerar = (cambios: Pick<Filtros, 'plantilla' | 'principal' | 'capas'>):
           plantilla: actual.plantilla,
           principal: actual.principal,
           capas: actual.capas,
+          duracion: actual.duracion,
           secciones: actual.secciones,
         }
       : null,
   );
   actualizarFiltros({
     ...cambios,
-    secciones: generarSecciones(cambios.plantilla, cambios.principal, cambios.capas),
+    secciones: generarSecciones(
+      cambios.plantilla,
+      cambios.principal,
+      cambios.capas,
+      cambios.duracion,
+      actual.bpm,
+    ),
   });
 };
 
 export const cambiarPlantilla = (plantilla: Plantilla): void => {
-  const { principal, capas } = $filtros.get();
-  regenerar({ plantilla, principal, capas });
+  const { principal, capas, duracion } = $filtros.get();
+  regenerar({ plantilla, principal, capas, duracion });
+};
+
+/** Corta (~30 s) o larga (~3 min): rehace las secciones de la plantilla con esa duración. */
+export const cambiarDuracion = (duracion: Duracion): void => {
+  const { plantilla, principal, capas } = $filtros.get();
+  regenerar({ plantilla, principal, capas, duracion });
 };
 
 export const cambiarPrincipal = (principal: IdInstrumento): void => {
-  const { plantilla, capas } = $filtros.get();
-  regenerar({ plantilla, principal, capas: capas.filter((capa) => capa !== principal) });
+  const { plantilla, capas, duracion } = $filtros.get();
+  regenerar({
+    plantilla,
+    principal,
+    capas: capas.filter((capa) => capa !== principal),
+    duracion,
+  });
 };
 
 export const alternarCapa = (capa: IdInstrumento): void => {
-  const { plantilla, principal, capas } = $filtros.get();
-  regenerar({ plantilla, principal, capas: alternar(capas, capa) });
+  const { plantilla, principal, capas, duracion } = $filtros.get();
+  regenerar({ plantilla, principal, capas: alternar(capas, capa), duracion });
 };
 
 export const regenerarSecciones = (): void => {
-  const { plantilla, principal, capas } = $filtros.get();
-  regenerar({ plantilla, principal, capas });
+  const { plantilla, principal, capas, duracion } = $filtros.get();
+  regenerar({ plantilla, principal, capas, duracion });
 };
 
 // --- Edición manual de secciones ---
@@ -180,7 +216,12 @@ export const RESULTADO_INICIAL = construirPrompt(FILTROS_POR_DEFECTO);
 export const variar = (variacion: Variacion): void => {
   const nuevo = aplicarVariacion($filtros.get(), variacion, generarSemilla());
   if (variacion === 'instrumento' || variacion === 'plantilla') {
-    regenerar({ plantilla: nuevo.plantilla, principal: nuevo.principal, capas: nuevo.capas });
+    regenerar({
+      plantilla: nuevo.plantilla,
+      principal: nuevo.principal,
+      capas: nuevo.capas,
+      duracion: nuevo.duracion,
+    });
     return;
   }
   $filtros.set(nuevo);

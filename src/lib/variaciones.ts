@@ -59,7 +59,8 @@ export const aplicarVariacion = (
 /**
  * Variaciones de una configuración completa (galería de presets). Mantienen lo
  * que define el preset (estilo, carácter, instrumentos, modo y exclusiones) y
- * cambian la tónica, el tempo (dentro del rango del estilo) y la plantilla.
+ * cambian la tónica, el tempo (dentro del rango del estilo) y la plantilla. La
+ * duración se mantiene: las de un preset de la biblioteca también duran unos 3 minutos.
  */
 export const variacionesDeFiltros = (
   filtros: Filtros,
@@ -77,7 +78,13 @@ export const variacionesDeFiltros = (
       tonica,
       bpm,
       plantilla,
-      secciones: generarSecciones(plantilla, filtros.principal, filtros.capas),
+      secciones: generarSecciones(
+        plantilla,
+        filtros.principal,
+        filtros.capas,
+        filtros.duracion,
+        bpm,
+      ),
       semilla: null,
     };
   });

@@ -54,6 +54,7 @@ const TEXTO_BOTON: Record<(typeof IDS_VENTANA)[number], string> = {
   editor: 'Editor',
   prompts: 'Prompts',
   midi: 'MIDI',
+  instrumento: 'Instrumento',
 };
 
 const duracionTexto = (segundos: number): string => {
